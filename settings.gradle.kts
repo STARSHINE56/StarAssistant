@@ -30,3 +30,4 @@ dependencyResolutionManagement {
 rootProject.name = "XingChenAssistant"
 
 include(":app")
+include(":desktop")

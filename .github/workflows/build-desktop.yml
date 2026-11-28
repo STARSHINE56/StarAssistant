@@ -1,0 +1,58 @@
+name: Build Desktop (Windows)
+
+# 桌面版（Compose Multiplatform）在 Windows runner 上打包：
+# 先编译校验，再出免安装目录（createDistributable）并压缩成 zip，
+# 需要 msi 时再补 jpackage 那一步（依赖 WiX，先不做）。
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-build
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+
+      - name: Compile desktop module
+        run: .\gradlew.bat :desktop:compileKotlin --no-daemon --stacktrace
+
+      - name: Build distributable
+        run: .\gradlew.bat :desktop:createDistributable --no-daemon --stacktrace
+
+      - name: Package zip
+        shell: pwsh
+        run: |
+          $dist = "desktop/build/compose/binaries/main/app/XingChenAssistant"
+          if (-not (Test-Path $dist)) {
+            Get-ChildItem desktop/build/compose/binaries/main/app -ErrorAction SilentlyContinue |
+              ForEach-Object { Write-Host "found: $($_.FullName)" }
+            throw "distributable not found at $dist"
+          }
+          New-Item -ItemType Directory -Force -Path output | Out-Null
+          Compress-Archive -Path "$dist/*" -DestinationPath "output/XingChen-Assistant-desktop-win-x64.zip" -Force
+          Get-Item "output/XingChen-Assistant-desktop-win-x64.zip" | ForEach-Object { Write-Host "zip: $($_.Length) bytes" }
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-windows
+          path: output/XingChen-Assistant-desktop-win-x64.zip
+          retention-days: 30
