@@ -43,7 +43,8 @@ compose.desktop {
             targetFormats(org.jetbrains.compose.desktop.application.dsl.TargetFormat.Msi)
             packageName = "XingChenAssistant"
             packageVersion = "1.2.1"
-            description = "星辰助手桌面版：磁力种子预览与直链多线程下载"
+            // jpackage 在 Windows 上按 ASCII 读 --description，中文会直接让它抛 Input length = 1
+            description = "XingChen Assistant Desktop - magnet metadata preview and multi-thread download"
             vendor = "STARSHINE56"
             windows {
                 menuGroup = "星辰助手"
