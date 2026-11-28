@@ -6,8 +6,8 @@
 // 的源文件，不再抄一份；android.util.Log 与 HttpClients 用本模块内的同包最小实现顶上
 // （见 src/main/kotlin/com/yunx/desktop/shared/），app 侧一行都不用改。
 plugins {
-    id("org.jetbrains.kotlin.jvm") version "2.1.0"
-    id("org.jetbrains.kotlin.plugin.compose") version "2.1.0"
+    id("org.jetbrains.kotlin.jvm")
+    id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.compose") version "1.7.3"
 }
 
