@@ -51,7 +51,7 @@ class SettingsRepository(context: Context) {
         prefs.getInt(learnedThreadsKey(platform), 0).takeIf { it in 1..MAX_DOWNLOAD_THREADS }
 
     /** 该平台累积的实测样本（线程数 → 峰值吞吐），供设置页展示与排查 */
-    fun threadSamplesFor(platform: String): List<ThreadTuner.Sample> =
+    private fun threadSamplesFor(platform: String): List<ThreadTuner.Sample> =
         ThreadTuner.decode(prefs.getString(threadSamplesKey(platform), null))
 
     /**

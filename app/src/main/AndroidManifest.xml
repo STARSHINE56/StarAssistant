@@ -374,7 +374,7 @@
 
         <!-- 控制中心快捷磁贴唤起的悬浮解析窗：透明主题、不进最近任务、独立任务栈 -->
         <activity
-            android:name=".ui.resolve.FloatResolveActivity"
+            android:name="com.yunx.app.ui.resolve.FloatResolveActivity"
             android:exported="false"
             android:excludeFromRecents="true"
             android:taskAffinity=""
@@ -389,7 +389,7 @@
 
         <!-- 控制中心快捷磁贴：点按直接在悬浮窗内粘贴解析 -->
         <service
-            android:name=".ui.tile.DownloadTileService"
+            android:name="com.yunx.app.ui.tile.DownloadTileService"
             android:exported="true"
             android:icon="@drawable/ic_tile_download"
             android:label="@string/dl_tile_label"
