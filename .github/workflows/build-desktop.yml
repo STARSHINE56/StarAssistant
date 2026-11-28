@@ -73,3 +73,21 @@ jobs:
           name: desktop-windows
           path: output/XingChen-Assistant-desktop-win-x64.zip
           retention-days: 30
+
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "desktop-v1.2.1"
+          $notes = "docs/release-notes/desktop-v1.2.1.md"
+          gh release view $tag 2>$null | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            if (Test-Path $notes) {
+              gh release create $tag --title "星辰助手桌面版 v1.2.1" --notes-file $notes
+            } else {
+              gh release create $tag --title "星辰助手桌面版 v1.2.1" --generate-notes
+            }
+          }
+          gh release upload $tag "output/XingChen-Assistant-desktop-win-x64.zip" --clobber
+          gh release view $tag --json url,tagName,assets --jq '.url'
