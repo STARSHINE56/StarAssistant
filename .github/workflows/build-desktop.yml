@@ -41,6 +41,19 @@ jobs:
       - name: Build distributable
         run: .\gradlew.bat :desktop:createDistributable --no-daemon --stacktrace
 
+      - name: Dump jpackage logs on failure
+        if: failure()
+        shell: pwsh
+        run: |
+          Get-ChildItem desktop/build/compose/logs -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object {
+            Write-Host "=== $($_.FullName) ==="
+            Get-Content $_.FullName -Encoding utf8
+          }
+          Get-ChildItem desktop/build/compose/tmp -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object {
+            Write-Host "=== $($_.FullName) ==="
+            Get-Content $_.FullName -Encoding utf8
+          }
+
       - name: Package zip
         shell: pwsh
         run: |
