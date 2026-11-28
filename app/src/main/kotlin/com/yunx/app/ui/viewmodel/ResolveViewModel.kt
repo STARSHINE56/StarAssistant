@@ -29,6 +29,7 @@ import com.yunx.app.data.network.ILanzouConstants
 import com.yunx.app.data.network.LanzouApi
 import com.yunx.app.data.network.LanzouConstants
 import com.yunx.app.data.network.GitHubApi
+import com.yunx.app.data.network.GitHubTokenStore
 import com.yunx.app.data.network.GitHubCommitDateCache
 import com.yunx.app.data.network.GitHubResponseCache
 import com.yunx.app.data.network.GitHubLinkParser
@@ -2500,7 +2501,7 @@ class ResolveViewModel(
                     VideoAccountRepository(db.videoAccountDao()),
                     settings = settings
                 )
-                val githubApi = GitHubApi()
+                val githubApi = GitHubApi(tokenProvider = { GitHubTokenStore.getToken(appContext) })
 
                 return Factory(
                     accountRepository = quarkAccount,
@@ -2526,6 +2527,7 @@ class ResolveViewModel(
                     downloadManager = downloadManager,
                     bookmarkDao = db.bookmarkDao(),
                     githubApi = githubApi,
+                    mirrorPrefixProvider = { settings.githubMirrorPrefix ?: UpdateChecker.MIRROR_PREFIX },
                     noSaveDownloadProvider = { settings.quarkNoSaveDownload },
                     multiAccountDownloadProvider = { settings.multiAccountDownload },
                     multiSourceDownloadProvider = { settings.multiSourceActive() },
