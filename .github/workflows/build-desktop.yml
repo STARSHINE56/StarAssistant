@@ -16,6 +16,10 @@ concurrency:
 jobs:
   windows:
     runs-on: windows-latest
+    env:
+      # settings.gradle.kts 用 YUNX_USE_MIRROR 决定走不走阿里云镜像；镜像里没有
+      # KSP 这类插件（com.google.devtools.ksp），这里必须关掉，与 Android 发布流程一致。
+      YUNX_USE_MIRROR: "false"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
