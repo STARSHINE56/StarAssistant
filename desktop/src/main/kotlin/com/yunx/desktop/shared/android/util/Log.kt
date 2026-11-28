@@ -1,6 +1,6 @@
 /*
  * Minimal stand-in for android.util.Log so that the shared pure-JVM sources
- * (magnet/*) can be compiled without the Android SDK on desktop.
+ * (the magnet package) can be compiled without the Android SDK on desktop.
  */
 
 package android.util
