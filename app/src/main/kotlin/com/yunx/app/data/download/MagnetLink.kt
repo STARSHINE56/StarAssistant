@@ -19,6 +19,7 @@
 package com.yunx.app.data.download
 
 import java.net.URLDecoder
+import java.net.URLEncoder
 
 /**
  * 磁力链接（`magnet:?xt=urn:btih:...`）的识别与信息提取。
@@ -45,6 +46,9 @@ object MagnetLink {
     /** 显示名上限：`dn` 可能很长（有的站点把简介都塞进去），截断后 UI 与通知栏才不会被撑爆 */
     private const val MAX_NAME_CHARS = 80
 
+    /** base32 → hex 用的查表（避免 `%02X`.format 在逐字节循环里反复创建 Formatter） */
+    private val HEX_CHARS = "0123456789ABCDEF".toCharArray()
+
     /** 是不是磁力链接（大小写不敏感，允许前后空白；只有 `magnet:` 光杆不算） */
     fun isMagnet(url: String): Boolean {
         val text = url.trim()
@@ -67,6 +71,101 @@ object MagnetLink {
     /** info hash（统一大写，取不到返回空串）；仅用于显示与日志，不参与去重 */
     fun infoHash(url: String): String =
         BTIH.find(url)?.groupValues?.get(1)?.uppercase().orEmpty()
+
+    /**
+     * 磁力链接里**不需要网络、不需要引擎**就能读到的全部信息。
+     *
+     * 加这一层的原因：`btih` 是判断「这条磁力是什么」的唯一凭据，`tr`/`ws` 决定能不能连上做种者，
+     * 用户粘一条磁力进对话框时，这些字段本该立刻可见；而种子名/文件清单要靠元数据（要么等引擎
+     * 连上 DHT 解析，要么从种子缓存站点取 `.torrent`），属于第二步。
+     */
+    data class MagnetInfo(
+        /** 40 位大写十六进制 info hash（`btih` 写成 base32 时会先转成 hex） */
+        val infoHashHex: String,
+        /** 显示名：`dn=` 或 `磁力_<hash 前 8 位>` */
+        val displayName: String,
+        /** tracker 列表（`tr=`，可能多个） */
+        val trackers: List<String>,
+        /** HTTP 种子（`ws=`，BEP-19） */
+        val webSeeds: List<String>,
+        /** `xl=` 声明的精确字节数（多数磁力没有这个参数，缺失时为 0） */
+        val exactLength: Long
+    )
+
+    /** 解析磁力参数；不是磁力或没有有效 `btih` 时返回 null */
+    fun parse(url: String): MagnetInfo? {
+        if (!isMagnet(url)) return null
+        val hash = normalizedInfoHash(url)
+        if (hash.isEmpty()) return null
+        return MagnetInfo(
+            infoHashHex = hash,
+            displayName = displayName(url),
+            trackers = params(url, "tr"),
+            webSeeds = params(url, "ws"),
+            exactLength = param(url, "xl").toLongOrNull()?.takeIf { it > 0 } ?: 0L
+        )
+    }
+
+    /**
+     * 归一化后的 info hash：40 位 hex 直接大写；32 位 base32（老磁力常见）转成 hex；其余返回空串。
+     * 用于「同一个种子不同写法」的去重与缓存站点查询（那些站点只认 40 位 hex）。
+     */
+    fun normalizedInfoHash(url: String): String {
+        val raw = infoHash(url)
+        return when (raw.length) {
+            40 -> raw.uppercase()
+            32 -> base32ToHex(raw).orEmpty()
+            else -> ""
+        }
+    }
+
+    /** 拼磁力链接时对 `dn`/`tr` 做 percent-encoding（空格必须写成 %20，`+` 会被当成字面加号） */
+    fun encodeComponent(value: String): String =
+        runCatching { URLEncoder.encode(value, "UTF-8").replace("+", "%20") }.getOrDefault(value)
+
+    /**
+     * 32 位 base32 → 20 字节 → 40 位 hex。
+     * base32 字母表是 RFC 4648 的 A-Z + 2-7（info hash 不含填充符 `=`）。
+     */
+    private fun base32ToHex(raw: String): String? {
+        val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+        var buffer = 0
+        var bits = 0
+        val out = ByteArray(20)
+        var outPos = 0
+        for (ch in raw.uppercase()) {
+            val index = alphabet.indexOf(ch)
+            if (index < 0) return null
+            buffer = (buffer shl 5) or index
+            bits += 5
+            if (bits >= 8) {
+                bits -= 8
+                if (outPos >= out.size) return null
+                out[outPos++] = ((buffer ushr bits) and 0xFF).toByte()
+            }
+        }
+        if (outPos != out.size) return null
+        val hex = StringBuilder(40)
+        for (b in out) {
+            val v = b.toInt() and 0xFF
+            hex.append(HEX_CHARS[v ushr 4]).append(HEX_CHARS[v and 0x0F])
+        }
+        return hex.toString()
+    }
+
+    /** 取某个键的**全部**取值（`tr` 可以重复出现多次；`dn` 只认第一个） */
+    private fun params(url: String, key: String): List<String> {
+        val query = url.substringAfter('?', "")
+        if (query.isBlank()) return emptyList()
+        val out = ArrayList<String>()
+        for (part in query.split('&')) {
+            val eq = part.indexOf('=')
+            if (eq <= 0) continue
+            if (!part.substring(0, eq).equals(key, ignoreCase = true)) continue
+            decode(part.substring(eq + 1)).trim().takeIf { it.isNotEmpty() }?.let(out::add)
+        }
+        return out
+    }
 
     /** 取第一个 `key=value` 参数的值（`dn` 理论上唯一，出现多次也只认第一个） */
     private fun param(url: String, key: String): String {

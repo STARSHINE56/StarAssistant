@@ -363,6 +363,7 @@ object XhsParser : VideoParser {
             title = title,
             // discovery 形态的昵称字段是大写 N 的 nickName
             author = user?.str("nickname").orEmpty().ifBlank { user?.str("nickName").orEmpty() },
+            authorId = xhsAuthorId(user),
             avatar = user?.str("avatar").orEmpty().ifBlank { user?.str("image").orEmpty() },
             cover = cover,
             text = note.str("desc"),
@@ -371,6 +372,19 @@ object XhsParser : VideoParser {
             url = link.url,
             medias = medias
         )
+    }
+
+    /**
+     * 作者 ID（命名用）：详情里叫 `userId`；discovery 形态回退 `redId`/`red_id`/`redIdStr`，老接口给 `userNum`。
+     * 都取不到返回空串 —— 命名里就省略 `(@ID)` 段，不猜也不填假值。
+     */
+    private fun xhsAuthorId(user: JSONObject?): String {
+        if (user == null) return ""
+        for (key in listOf("userId", "redId", "red_id", "redIdStr", "userNum")) {
+            val value = user.str(key).trim()
+            if (value.isNotBlank() && value != "null") return value
+        }
+        return ""
     }
 
     /**

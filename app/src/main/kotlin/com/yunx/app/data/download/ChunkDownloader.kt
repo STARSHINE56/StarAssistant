@@ -22,6 +22,7 @@ import java.io.RandomAccessFile
 import java.security.MessageDigest
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.coroutineContext
 import kotlin.math.min
@@ -198,6 +199,62 @@ class ChunkDownloader(private val clientProvider: () -> OkHttpClient) {
                 delay(100)
             }
         }
+
+    // ---------- 多源测速 ----------
+
+    /**
+     * 实测一条直链的吞吐（字节/秒），只读 [sampleBytes] 就断开。
+     *
+     * 用于多源分片的加权调度（见 [SourceQuality]）：网盘给非会员下发的限速节点常常慢一个数量级，
+     * 而这类节点「首字节」并不慢（握手一样快），光测延迟判断不出来，必须真读一小段数据。
+     *
+     * 计时从**响应头到手**开始：分母不含 DNS/握手。握手开销对每条源都差不多，摊进去只会把
+     * 快源与慢源的差距压小（实测 262KB 样本在含握手口径下 59KB/s、纯吞吐口径约 90KB/s）。
+     *
+     * 任何异常都返回 null —— 测速只是调度优化，不能因为它失败就影响下载本身。
+     */
+    suspend fun probeSpeed(
+        url: String,
+        headers: Map<String, String>,
+        sampleBytes: Long = 128L * 1024,
+        timeoutMs: Long = 3_000L
+    ): Long? = withContext(DownloadManager.chunkIoDispatcher) {
+        val request = Request.Builder().url(url).apply {
+            headers.filterKeys { !it.equals("Range", true) && !it.equals("If-Range", true) }
+                .forEach { (k, v) -> header(k, v) }
+            header("Accept-Encoding", "identity")
+            header("Range", "bytes=0-${sampleBytes - 1}")
+        }.get().build()
+        val call = client.newBuilder()
+            .callTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+            .build()
+            .newCall(request)
+        try {
+            call.execute().use { response ->
+                if (!response.isSuccessful) return@withContext null
+                val body = response.body ?: return@withContext null
+                val startedAt = System.currentTimeMillis()
+                val buffer = ByteArray(BUFFER_SIZE)
+                var read = 0L
+                body.byteStream().use { stream ->
+                    while (read < sampleBytes) {
+                        val want = min(buffer.size.toLong(), sampleBytes - read).toInt()
+                        val n = stream.read(buffer, 0, want)
+                        if (n <= 0) break
+                        read += n
+                    }
+                }
+                if (read <= 0) return@withContext null
+                val elapsed = (System.currentTimeMillis() - startedAt).coerceAtLeast(1L)
+                read * 1000L / elapsed
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            Log.d(TAG, "probeSpeed: 测速失败 ${e.message}")
+            null
+        }
+    }
 
     // ---------- 分片下载 ----------
 

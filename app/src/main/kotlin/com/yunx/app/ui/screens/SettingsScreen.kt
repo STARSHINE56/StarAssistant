@@ -86,6 +86,7 @@ import androidx.core.content.ContextCompat
 import com.xingchen.assistant.R
 import com.yunx.app.data.backup.AuthBackupManager
 import com.yunx.app.data.backup.AuthCrypto
+import com.yunx.app.data.backup.WebDavClient
 import com.yunx.app.data.download.DownloadDebugLog
 import com.yunx.app.data.download.DownloadPlatform
 import com.yunx.app.data.download.DownloadSaver
@@ -241,6 +242,23 @@ fun SettingsScreen(
     }
     var showSpeed by remember {
         mutableStateOf(settingsRepo.notificationShowSpeed)
+    }
+    var detailedNaming by remember {
+        mutableStateOf(settingsRepo.mediaNamingDetailed)
+    }
+    var autoCheckUpdateOn by remember {
+        mutableStateOf(settingsRepo.autoCheckUpdate)
+    }
+    var showWebDavConfigDialog by remember {
+        mutableStateOf(false)
+    }
+    var showWebDavBackupDialog by remember {
+        mutableStateOf(false)
+    }
+
+    // WebDAV 长操作（测试连接/上传/下载）的遮罩文案：null = 空闲
+    var webDavBusyText by remember {
+        mutableStateOf<String?>(null)
     }
     var showBatteryDialog by remember {
         mutableStateOf(false)
@@ -553,6 +571,24 @@ fun SettingsScreen(
         Spacer(modifier = Modifier.height(6.dp))
 
         SettingsItem(
+            icon = Icons.Outlined.Article,
+            title = "详细文件命名",
+            description = "文件名形如「平台_作者(@ID)_标题_时间_类型_序号」，便于归档检索；关闭则沿用各平台原名",
+            onClick = {
+                detailedNaming = !detailedNaming
+                settingsRepo.mediaNamingDetailed = detailedNaming
+            },
+            trailing = {
+                Switch(
+                    checked = detailedNaming,
+                    onCheckedChange = null
+                )
+            }
+        )
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        SettingsItem(
             icon = Icons.Outlined.Notifications,
             title = "通知栏下载进度",
             description = when {
@@ -637,6 +673,25 @@ fun SettingsScreen(
         Spacer(modifier = Modifier.height(6.dp))
 
         SettingsItem(
+            icon = Icons.Outlined.SystemUpdate,
+            title = "启动时自动检查更新",
+            description = "关闭后启动不再请求更新信息；上面的「检查更新」仍可手动查",
+            onClick = {
+                val next = !settingsRepo.autoCheckUpdate
+                settingsRepo.autoCheckUpdate = next
+                autoCheckUpdateOn = next
+            },
+            trailing = {
+                Switch(
+                    checked = autoCheckUpdateOn,
+                    onCheckedChange = null
+                )
+            }
+        )
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        SettingsItem(
             icon = Icons.Outlined.Article,
             title = "导出日志",
             description = "导出崩溃日志与应用信息，便于排查问题",
@@ -662,6 +717,88 @@ fun SettingsScreen(
             title = "导入认证信息",
             description = "选择加密或明文的认证备份文件，恢复网盘与视频平台登录",
             onClick = { importLauncher.launch(arrayOf("application/json", "application/octet-stream", "*/*")) }
+        )
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        SettingsItem(
+            icon = Icons.Outlined.Tune,
+            title = "WebDAV 配置",
+            description = if (settingsRepo.isWebDavConfigured) {
+                "已配置：${settingsRepo.webDavUrl}"
+            } else {
+                "填自己的 WebDAV 地址与账号，把认证备份同步到自己的服务器"
+            },
+            onClick = { showWebDavConfigDialog = true }
+        )
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        SettingsItem(
+            icon = Icons.Outlined.Backup,
+            title = "备份到 WebDAV",
+            description = "导出口令加密的认证备份并上传，覆盖同名文件",
+            onClick = {
+                if (settingsRepo.isWebDavConfigured) {
+                    showWebDavBackupDialog = true
+                } else {
+                    showWebDavConfigDialog = true
+                }
+            }
+        )
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        SettingsItem(
+            icon = Icons.Outlined.Restore,
+            title = "从 WebDAV 恢复",
+            description = "取回 WebDAV 上的备份；加密备份会再问一次口令",
+            onClick = {
+                if (!settingsRepo.isWebDavConfigured) {
+                    showWebDavConfigDialog = true
+                } else {
+                    webDavBusyText = "正在从 WebDAV 取回备份…"
+
+                    scope.launch {
+                        try {
+                            val client = WebDavClient(
+                                settingsRepo.webDavUrl,
+                                settingsRepo.webDavUser,
+                                settingsRepo.webDavPassword
+                            )
+
+                            val text = withContext(Dispatchers.IO) {
+                                client.download(SettingsRepository.WEBDAV_BACKUP_FILE)
+                            }
+
+                            when {
+                                text == null -> SnackbarController.show("WebDAV 上还没有备份文件")
+                                AuthCrypto.isEncrypted(text) -> {
+                                    // 加密备份：交给已有的口令弹窗走正常导入流程
+                                    pendingImportContent = text
+                                    showImportAuthDialog = true
+                                }
+
+                                else -> {
+                                    val count = withContext(Dispatchers.IO) {
+                                        backupManager.importJson(text, context)
+                                    }
+
+                                    SnackbarController.show(
+                                        "已从 WebDAV 恢复 $count 个平台的认证信息"
+                                    )
+                                }
+                            }
+                        } catch (e: Exception) {
+                            SnackbarController.show(
+                                "从 WebDAV 恢复失败：${e.message}"
+                            )
+                        } finally {
+                            webDavBusyText = null
+                        }
+                    }
+                }
+            }
         )
 
         Spacer(modifier = Modifier.height(24.dp))
@@ -850,6 +987,18 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+
+                    // 实测学习结果：该平台历史样本推出的饱和线程数（没有样本就不显示，避免空话）
+                    val learnedHints = threadPlatforms.mapNotNull { item ->
+                        settingsRepo.learnedThreadsFor(item.platform)?.let { item.label to it }
+                    }
+                    if (learnedHints.isNotEmpty()) {
+                        Text(
+                            text = "实测最佳：" + learnedHints.joinToString("、") { "${it.first} ${it.second} 线程" },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
 
                     Spacer(
                         modifier = Modifier.height(8.dp)
@@ -1088,6 +1237,78 @@ fun SettingsScreen(
     if (isImporting) {
         OperationLoadingDialog("正在导入认证…")
     }
+
+    // WebDAV 配置（地址 + 账号 + 密码）
+    if (showWebDavConfigDialog) {
+        WebDavConfigDialog(
+            initialUrl = settingsRepo.webDavUrl,
+            initialUser = settingsRepo.webDavUser,
+            initialPassword = settingsRepo.webDavPassword,
+            onDismiss = {
+                showWebDavConfigDialog = false
+            },
+            onConfirm = { url, user, password ->
+                settingsRepo.webDavUrl = url
+                settingsRepo.webDavUser = user
+                settingsRepo.webDavPassword = password
+                showWebDavConfigDialog = false
+
+                SnackbarController.show("WebDAV 配置已保存")
+            }
+        )
+    }
+
+    // 备份到 WebDAV（口令留空 = 导出明文备份，对话框里有提醒）
+    if (showWebDavBackupDialog) {
+        WebDavBackupDialog(
+            onDismiss = {
+                showWebDavBackupDialog = false
+            },
+            onConfirm = { password ->
+                showWebDavBackupDialog = false
+                webDavBusyText = "正在上传备份到 WebDAV…"
+
+                scope.launch {
+                    try {
+                        val content = withContext(Dispatchers.IO) {
+                            backupManager.export(
+                                password.ifBlank { null },
+                                true,
+                                context
+                            )
+                        }
+
+                        val client = WebDavClient(
+                            settingsRepo.webDavUrl,
+                            settingsRepo.webDavUser,
+                            settingsRepo.webDavPassword
+                        )
+
+                        withContext(Dispatchers.IO) {
+                            client.upload(
+                                SettingsRepository.WEBDAV_BACKUP_FILE,
+                                content
+                            )
+                        }
+
+                        SnackbarController.show(
+                            if (password.isBlank()) {
+                                "已上传明文备份到 WebDAV"
+                            } else {
+                                "已上传加密备份到 WebDAV"
+                            }
+                        )
+                    } catch (e: Exception) {
+                        SnackbarController.show("上传失败：${e.message}")
+                    } finally {
+                        webDavBusyText = null
+                    }
+                }
+            }
+        )
+    }
+
+    webDavBusyText?.let { OperationLoadingDialog(it) }
 
     // 最大同时下载任务数
     if (showConcurrencyDialog) {
@@ -1567,6 +1788,221 @@ private fun ImportAuthDialog(
                 enabled = password.isNotBlank()
             ) {
                 Text("解密并导入")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消")
+            }
+        }
+    )
+}
+
+/**
+ * WebDAV 配置弹窗：地址 + 账号 + 密码，带一次「测试连接」。
+ *
+ * 测试与保存分开是有意的：地址写错、密码记错都能在保存前当场发现，
+ * 而不是等到备份时再看一句「上传失败：HTTP 401」。
+ */
+@Composable
+private fun WebDavConfigDialog(
+    initialUrl: String,
+    initialUser: String,
+    initialPassword: String,
+    onDismiss: () -> Unit,
+    onConfirm: (url: String, user: String, password: String) -> Unit
+) {
+    var url by remember {
+        mutableStateOf(initialUrl)
+    }
+    var user by remember {
+        mutableStateOf(initialUser)
+    }
+    var password by remember {
+        mutableStateOf(initialPassword)
+    }
+    var testing by remember {
+        mutableStateOf(false)
+    }
+    var testMessage by remember {
+        mutableStateOf<String?>(null)
+    }
+    val scope = rememberCoroutineScope()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("WebDAV 配置") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "把认证备份同步到自己的 WebDAV 目录（坚果云、Nextcloud、群晖等都可以）。地址填到目录为止，不要带文件名。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                OutlinedTextField(
+                    value = url,
+                    onValueChange = {
+                        url = it
+                        testMessage = null
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("地址") },
+                    placeholder = { Text("https://dav.example.com/dav/backup") },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Uri
+                    ),
+                    singleLine = true
+                )
+
+                OutlinedTextField(
+                    value = user,
+                    onValueChange = {
+                        user = it
+                        testMessage = null
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("用户名") },
+                    singleLine = true
+                )
+
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = {
+                        password = it
+                        testMessage = null
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("密码") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password
+                    ),
+                    singleLine = true
+                )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = {
+                            testing = true
+                            testMessage = null
+
+                            scope.launch {
+                                val result = runCatching {
+                                    WebDavClient(
+                                        url.trim(),
+                                        user.trim(),
+                                        password
+                                    ).testConnection().getOrThrow()
+                                }
+
+                                testMessage = result.fold(
+                                    onSuccess = { "连接成功" },
+                                    onFailure = { "连接失败：${it.message}" }
+                                )
+                                testing = false
+                            }
+                        },
+                        enabled = !testing && url.isNotBlank()
+                    ) {
+                        Text(if (testing) "正在测试…" else "测试连接")
+                    }
+
+                    if (testing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier
+                                .padding(start = 4.dp)
+                                .width(18.dp)
+                                .height(18.dp),
+                            strokeWidth = 2.dp
+                        )
+                    }
+                }
+
+                testMessage?.let { message ->
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (message.startsWith("连接成功")) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.error
+                        }
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(url.trim(), user.trim(), password) },
+                enabled = url.isNotBlank() && user.isNotBlank()
+            ) {
+                Text("保存")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消")
+            }
+        }
+    )
+}
+
+/** 备份到 WebDAV：口令可选，留空就是明文上传（对话框里说清后果） */
+@Composable
+private fun WebDavBackupDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (password: String) -> Unit
+) {
+    var password by remember {
+        mutableStateOf("")
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("备份到 WebDAV") },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "备份文件名为 ${SettingsRepository.WEBDAV_BACKUP_FILE}，上传成功会覆盖上一次的备份。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Text(
+                    text = "强烈建议设置口令：留空则上传明文备份，任何能访问该目录的人都能读到你的 Cookie / JWT。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = {
+                        password = it
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("加密密码（推荐至少 8 位）") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password
+                    ),
+                    singleLine = true
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onConfirm(password) }) {
+                Text(if (password.isBlank()) "上传明文备份" else "上传加密备份")
             }
         },
         dismissButton = {

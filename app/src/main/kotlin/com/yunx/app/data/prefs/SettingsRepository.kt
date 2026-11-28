@@ -2,6 +2,9 @@ package com.yunx.app.data.prefs
 
 import android.content.Context
 import com.yunx.app.data.download.DownloadPlatform
+import com.yunx.app.data.download.ThreadTuner
+import com.yunx.app.data.security.CredentialCipher
+import com.yunx.app.data.security.PlaintextCredentialCipher
 
 /**
  * 应用设置（SharedPreferences 持久化）。
@@ -11,17 +14,66 @@ class SettingsRepository(context: Context) {
     private val prefs = context.applicationContext
         .getSharedPreferences("yunx_settings", Context.MODE_PRIVATE)
 
+    /**
+     * 凭证通道（只有 WebDAV 密码在用）。
+     *
+     * ★ 必须是 [PlaintextCredentialCipher.shared] 这同一个实例，与网盘账号 / GitHub Token 口径一致
+     *   （见 `CredentialCipher` 的注释：2026-10 起凭证一律明文存储，不做设备绑定加密）。
+     */
+    private val credentialCipher: CredentialCipher = PlaintextCredentialCipher.shared
+
     /** 下载线程数（通用/手动添加，分片并发数），默认 32，上限 512（真实并发另见 [MAX_DOWNLOAD_THREADS] 的说明） */
     var downloadThreads: Int
         get() = downloadThreadsFor(DownloadPlatform.GENERIC)
         set(value) = setDownloadThreads(DownloadPlatform.GENERIC, value)
 
-    /** 获取指定平台的下载线程数；迅雷固定 8，其余默认 32、上限 512 */
+    /**
+     * 获取指定平台的下载线程数；迅雷固定 8，其余「用户设过的值 → 该平台的实测学习值 → 默认值」。
+     *
+     * 为什么学习值排在用户设置之后：用户一旦在设置里手调过，那就是他的明确意图，
+     * 不能被历史实测顶掉；用户没动过这一项时，才用 [ThreadTuner] 从历史实测里学到的
+     * 饱和线程数当起点 —— 网盘的每连接限速策略随时段/节点变，写死一个数必然有一半场景不合适。
+     */
     fun downloadThreadsFor(platform: String): Int {
         if (platform == DownloadPlatform.XUNLEI) return XUNLEI_DOWNLOAD_THREADS
-        return prefs.getInt(prefsKey(platform), DEFAULT_DOWNLOAD_THREADS)
-            .coerceIn(1, MAX_DOWNLOAD_THREADS)
+        val key = prefsKey(platform)
+        if (prefs.contains(key)) {
+            return prefs.getInt(key, DEFAULT_DOWNLOAD_THREADS).coerceIn(1, MAX_DOWNLOAD_THREADS)
+        }
+        val learned = learnedThreadsFor(platform)
+        if (learned != null) return learned.coerceIn(1, MAX_DOWNLOAD_THREADS)
+        // 还没学出结论：在探索档位间轮换，攒够两档实测才能比较出拐点（见 ThreadTuner.explore）
+        return ThreadTuner.explore(threadSamplesFor(platform), DEFAULT_DOWNLOAD_THREADS, MAX_DOWNLOAD_THREADS)
     }
+
+    /** 该平台上次实测推出的饱和线程数；没有足够样本时返回 null */
+    fun learnedThreadsFor(platform: String): Int? =
+        prefs.getInt(learnedThreadsKey(platform), 0).takeIf { it in 1..MAX_DOWNLOAD_THREADS }
+
+    /** 该平台累积的实测样本（线程数 → 峰值吞吐），供设置页展示与排查 */
+    fun threadSamplesFor(platform: String): List<ThreadTuner.Sample> =
+        ThreadTuner.decode(prefs.getString(threadSamplesKey(platform), null))
+
+    /**
+     * 记录一次「该平台用 [threads] 路并发跑出 [bytesPerSec] 峰值吞吐」的实测结果。
+     *
+     * 只累积样本、不直接改用户设置：样本够两档后由 [ThreadTuner.suggest] 推出饱和线程数，
+     * 写进独立的 `learned_threads_*` 键，下次 [downloadThreadsFor] 在用户没手调过时采用它。
+     */
+    fun recordThreadSample(platform: String, threads: Int, bytesPerSec: Long) {
+        if (threads < 1 || bytesPerSec <= 0L) return
+        val merged = ThreadTuner.merge(threadSamplesFor(platform), threads, bytesPerSec)
+        val editor = prefs.edit()
+            .putString(threadSamplesKey(platform), ThreadTuner.encode(merged))
+        ThreadTuner.suggest(merged)?.let { editor.putInt(learnedThreadsKey(platform), it) }
+        editor.apply()
+    }
+
+    private fun learnedThreadsKey(platform: String): String =
+        "learned_threads_${platform.ifBlank { DownloadPlatform.GENERIC }}"
+
+    private fun threadSamplesKey(platform: String): String =
+        "thread_samples_${platform.ifBlank { DownloadPlatform.GENERIC }}"
 
     /** 设置指定平台的下载线程数；迅雷不可修改（上限见 [MAX_DOWNLOAD_THREADS]） */
     fun setDownloadThreads(platform: String, value: Int) {
@@ -93,6 +145,64 @@ class SettingsRepository(context: Context) {
         set(value) {
             prefs.edit().putBoolean("keep_download_when_locked", value).apply()
         }
+
+    /**
+     * 详细文件命名：开启后视频/图集下载的文件名变成
+     * `平台_作者(@ID)_标题_时间_类型_序号.扩展名`（见 `MediaNaming`），默认关闭（保持各平台原有命名）。
+     */
+    var mediaNamingDetailed: Boolean
+        get() = prefs.getBoolean("media_naming_detailed", false)
+        set(value) {
+            prefs.edit().putBoolean("media_naming_detailed", value).apply()
+        }
+
+    /**
+     * 冷启动自动检查更新（默认开启）。
+     *
+     * 关掉后启动时不再请求更新信息（省一次后台请求，也照顾不想被打扰的场景）；
+     * 设置页里的「检查更新」是手动入口，不受这个开关影响。
+     */
+    var autoCheckUpdate: Boolean
+        get() = prefs.getBoolean("auto_check_update", true)
+        set(value) {
+            prefs.edit().putBoolean("auto_check_update", value).apply()
+        }
+
+    /** WebDAV 备份目录地址（如 `https://dav.example.com/dav/backup`；空 = 未配置） */
+    var webDavUrl: String
+        get() = prefs.getString("webdav_url", "") ?: ""
+        set(value) {
+            prefs.edit().putString("webdav_url", value.trim()).apply()
+        }
+
+    /** WebDAV 用户名 */
+    var webDavUser: String
+        get() = prefs.getString("webdav_user", "") ?: ""
+        set(value) {
+            prefs.edit().putString("webdav_user", value.trim()).apply()
+        }
+
+    /**
+     * WebDAV 密码。
+     *
+     * ★ 走与网盘账号同一套凭证通道（[credentialCipher]）：本应用 2026-10 起凭证一律明文存储
+     *   （Keystore 字段级加密出过「账号当场全丢」的事故，见 `CredentialCipher`），这里保持一致，
+     *   不再单独加一层设备绑定加密。密码的实际保护来自：应用私有 prefs + 备份文件自身的口令加密
+     *   （加密备份即使被拿走，没有口令也解不出内容）。
+     */
+    var webDavPassword: String
+        get() = credentialCipher.decrypt(
+            prefs.getString("webdav_password", "") ?: "", PURPOSE_WEBDAV
+        )
+        set(value) {
+            prefs.edit().putString(
+                "webdav_password", credentialCipher.encrypt(value, PURPOSE_WEBDAV)
+            ).apply()
+        }
+
+    /** WebDAV 是否已配置完整（三项都非空）—— 决定设置页的备份/恢复入口是否可用 */
+    val isWebDavConfigured: Boolean
+        get() = webDavUrl.isNotBlank() && webDavUser.isNotBlank() && webDavPassword.isNotBlank()
 
     /** 通知栏进度样式：true=完整通知（进度条+下载速度）；false=仅显示通知（隐藏速度） */
     var notificationShowSpeed: Boolean
@@ -337,12 +447,18 @@ class SettingsRepository(context: Context) {
     }
 
     companion object {
-        /** 下载线程数默认值。
-         *  ★ 2026-10-25 由 32 提到 64：对标 Gopeed 引擎的默认 connections（64）。
-         *  网盘 CDN 按连接限速，并发数是下载速度最直接的杠杆；真实并发仍受
-         *  MAX_INFLIGHT_CHUNKS（按堆预算推导，封顶 128）与 AdaptiveConnections 双重约束，
-         *  不会因为改了这个值就在低端机上加倍吃内存。 */
-        const val DEFAULT_DOWNLOAD_THREADS = 64
+        /**
+         * 下载线程数默认值（用户没手调、也还没学到实测值时用）。
+         *
+         * ★ 2026-11-28 由 64 下调到 32，依据是两组实测（`.verify/probe6/ThreadSweep.kt`）：
+         *  ① 单连接已饱和型（大厂 CDN 直链）：1 路 15.9 MiB/s、8 路 17.4 MiB/s（峰值）、
+         *     32 路 16.5 MiB/s —— 拐点就在 8 路，再加线程只是白给服务端压力、招风控；
+         *  ② 每连接限速型（网盘直链的常态）：1/2/4/8/16 路跑出 0.98/1.95/3.90/7.82/15.63 MiB/s，
+         *     严格线性，32 路够跑满 250 Mbps 以上的家宽，再往上只剩风控与内存压力。
+         * 真实在飞请求另受 MAX_INFLIGHT_CHUNKS（按堆预算推导，封顶 128）与 AdaptiveConnections 约束；
+         * 单个平台的历史实测会通过 [ThreadTuner] 学到更贴合的档位，覆盖这个默认值。
+         */
+        const val DEFAULT_DOWNLOAD_THREADS = 32
 
         /** 下载引擎标识（[downloadEngine] 的取值）：内置 Kotlin 分片下载器 */
         const val ENGINE_BUILTIN = "builtin"
@@ -363,5 +479,11 @@ class SettingsRepository(context: Context) {
 
         /** 默认主题种子色：Material Blue（与内置默认方案一致） */
         const val DEFAULT_SEED_COLOR = 0xFF415F91L
+
+        /** WebDAV 备份文件名：固定名字，配置好之后一键覆盖/一键取回，不需要用户记文件名 */
+        const val WEBDAV_BACKUP_FILE = "yunx-auth-backup.json"
+
+        /** WebDAV 密码的凭证用途（与其他凭证区分 AAD / 日志标注） */
+        private const val PURPOSE_WEBDAV = "webdav_password"
     }
 }

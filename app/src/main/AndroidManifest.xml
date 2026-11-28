@@ -372,11 +372,32 @@
             android:process=":crash"
             android:theme="@style/Theme.ComposeEmptyActivity" />
 
+        <!-- 控制中心快捷磁贴唤起的悬浮解析窗：透明主题、不进最近任务、独立任务栈 -->
+        <activity
+            android:name=".ui.resolve.FloatResolveActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.FloatingDialog"
+            android:windowSoftInputMode="adjustResize" />
+
         <!-- 下载前台服务：下载中保持前台，避免后台限速/进程被杀 -->
         <service
             android:name="com.yunx.app.data.download.DownloadService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <!-- 控制中心快捷磁贴：点按直接在悬浮窗内粘贴解析 -->
+        <service
+            android:name=".ui.tile.DownloadTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_tile_download"
+            android:label="@string/dl_tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
 
         <!-- 文件共享：导出日志等场景（ACTION_SEND 分享） -->
         <provider

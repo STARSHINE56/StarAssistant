@@ -111,8 +111,8 @@ import com.yunx.app.ui.viewmodel.Pan115CloudViewModel
 import com.yunx.app.data.network.GitHubLinkType
 import com.yunx.app.data.db.AppDatabase
 import com.yunx.app.data.db.DownloadTaskEntity
-import com.yunx.app.data.download.ChunkDownloader
 import com.yunx.app.data.download.DownloadManager
+import com.yunx.app.data.download.DownloadManagerHolder
 import com.yunx.app.data.backup.AuthBackupManager
 import com.yunx.app.data.network.BaiduApi
 import com.yunx.app.data.network.C139Api
@@ -184,7 +184,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.map
-import com.yunx.app.data.network.HttpClients
 
 /**
  * 主页框架：
@@ -272,10 +271,16 @@ fun MainScreen(
         showOnboarding = !prefs.getBoolean("onboarding_shown", false)
     }
 
+    // 设置实例提到更新检测之前：下面的冷启动检查要读「自动检查更新」开关（其余入口共用同一份）
+    val settings = remember { SettingsRepository(context) }
+
     // 后台更新检测：COS 优先，GitHub 备用；失败静默，手动检查显示失败原因。
     var showUpdateDialog by remember { mutableStateOf(false) }
     var pendingRelease by remember { mutableStateOf<UpdateChecker.Release?>(null) }
     LaunchedEffect(Unit) {
+        // 关掉「自动检查更新」后不再在冷启动请求更新信息；
+        // 设置页的「检查更新」按钮走的是另一条路，不受影响
+        if (!settings.autoCheckUpdate) return@LaunchedEffect
         val release = (UpdateChecker.fetchLatestRelease(includePrerelease = com.yunx.app.ui.theme.ThemeController.acceptPrereleaseUpdate) as? UpdateChecker.CheckResult.Success)?.release ?: return@LaunchedEffect
         val prefs = context.getSharedPreferences("yunx_prefs", android.content.Context.MODE_PRIVATE)
         val ignored = prefs.getString("ignored_version", "")
@@ -307,7 +312,6 @@ fun MainScreen(
     val ilanzouApi = remember { ILanzouApi() }
     val lanzouApi = remember { LanzouApi() }
     val db = remember { AppDatabase.get(context) }
-    val settings = remember { SettingsRepository(context) }
     val repository = remember {
         QuarkAccountRepository(db.quarkAccountDao(), api)
     }
@@ -356,27 +360,12 @@ fun MainScreen(
             db.videoAccountDao()
         )
     }
-    // 下载管理器：OkHttp 分片下载器 + Room 任务持久化 + 可配置线程数（设置页动态生效）
-    // 下载客户端由全局 HttpClients 统一管理（大 Dispatcher 保障分片并发，不锁死 CDN host；
+    // 下载管理器：全局单例（DownloadManagerHolder）—— 主界面、控制中心快捷磁贴、
+    // 悬浮解析窗都从这里取同一个实例，共享调度池 / 并发限制 / 前台服务引用计数；
+    // 各自 new 一个会出现两处同时写同一个 taskId 的进度、并发上限翻倍、通知被提前撤掉。
+    // 下载客户端仍由全局 HttpClients 统一管理（大 Dispatcher 保障分片并发，不锁死 CDN host；
     // 并支持隐藏菜单「忽略 SSL 证书」开关，抓包调试时即时生效，无需重启）
-    val downloadManager = remember {
-        DownloadManager(
-            context = context,
-            dao = db.downloadTaskDao(),
-            downloader = ChunkDownloader({ HttpClients.downloadClient() }),
-            threadProvider = { platform -> settings.downloadThreadsFor(platform) },
-            // 自定义下载保存目录（SAF tree Uri），设置页可选，动态生效
-            saveDirProvider = { settings.downloadDirUri },
-            // 网络与下载策略（设置页可调，动态生效）：并发任务数 / 全局限速 / 失败重试
-            concurrencyProvider = { settings.maxConcurrentDownloads },
-            speedLimitProvider = { settings.downloadSpeedLimit },
-            retryCountProvider = { settings.downloadRetryCount },
-            // Wi-Fi only / 锁屏保持下载 / 通知栏速度开关
-            wifiOnlyProvider = { settings.wifiOnlyDownload },
-            keepWhenLockedProvider = { settings.keepDownloadWhenLocked },
-            showSpeedProvider = { settings.notificationShowSpeed }
-        )
-    }
+    val downloadManager = remember { DownloadManagerHolder.get(context) }
     // 临时直链刷新：仅对个人网盘 cloud 来源生效；分享链接来源需要额外会话上下文，暂不自动刷新。
     downloadManager.sourceRefresher = refresher@{ task ->
         if (task.sourceType != com.yunx.app.data.download.DownloadSourceType.CLOUD) {
@@ -752,12 +741,13 @@ fun MainScreen(
     val videoLoginState by videoAccountViewModel.loginState.collectAsState()
     val videoAccounts by videoAccountViewModel.accounts.collectAsState()
 
-    // 视频解析仓库：解析页「视频解析」入口使用（与视频账号页共用同一份 Cookie 账号表）
+    // 视频解析仓库：解析页「视频解析」入口使用（与视频账号页共用同一份 Cookie 账号表；settings 只用于详细命名开关）
     val videoParseRepository = remember {
         VideoParseRepository(
             VideoAccountRepository(
                 db.videoAccountDao()
-            )
+            ),
+            settings = settings
         )
     }
 

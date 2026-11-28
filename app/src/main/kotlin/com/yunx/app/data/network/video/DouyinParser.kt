@@ -154,6 +154,8 @@ object DouyinParser : VideoParser {
             platform = platform,
             title = title,
             author = author?.optStringAny("nickname").orEmpty(),
+            // 命名用的作者 uid（参考实现的 `author.uid`）；取不到就省略 @ID 段
+            authorId = author?.optStringAny("uid").orEmpty(),
             // 参考实现优先 avatar_thumb，退化到 avatar_medium
             avatar = firstUrl(author?.optObjectAny("avatar_thumb", "avatar_medium")).orEmpty(),
             cover = cover,
@@ -223,7 +225,11 @@ object DouyinParser : VideoParser {
         /** 与 [images] 一一对应的**动图资源**（Live Photo 的短视频）；没有动图时是等长的空串 */
         val motions: List<String> = emptyList(),
         /** 详情接口里的文案原文（`desc`）；页面没给时为空，上层退回 [title] */
-        val text: String = ""
+        val text: String = "",
+        /** 作者的 uid（命名用 `(@ID)` 段）；页面没给时为空 */
+        val authorId: String = "",
+        /** 作品发布时间戳（秒）；页面没给时 0（命名里省略时间段） */
+        val timestampSeconds: Long = 0L
     )
 
     /**
@@ -274,7 +280,11 @@ object DouyinParser : VideoParser {
             video = video,
             cover = obj.optString("cover").takeIf { it != "null" }.orEmpty(),
             motions = motions,
-            text = obj.optString("desc").takeIf { it != "null" }.orEmpty()
+            text = obj.optString("desc").takeIf { it != "null" }.orEmpty(),
+            authorId = obj.optString("uid").takeIf { it.isNotBlank() && it != "null" && it != "0" }.orEmpty(),
+            // 页面给的是秒（少数接口给毫秒）：>1e10 视为毫秒再除，避免命名里出现 1970 年
+            timestampSeconds = obj.optLong("createTime", 0L)
+                .let { if (it > 10_000_000_000L) it / 1000L else it }
         )
     }
 
@@ -315,10 +325,12 @@ object DouyinParser : VideoParser {
             platform = platform,
             title = payload.title,
             author = payload.author,
+            authorId = payload.authorId,
             // 详情里给了封面就用它，没给（图文）退回首图
             cover = payload.cover.ifBlank { payload.images.firstOrNull().orEmpty() },
             // 文案原文（完整 desc）：页面没给 desc 时退回标题（标题也是从同一份详情取的，只是可能被截过）
             text = payload.text.ifBlank { payload.title },
+            timestampSeconds = payload.timestampSeconds,
             url = link.url,
             medias = medias
         )
@@ -571,6 +583,11 @@ object DouyinParser : VideoParser {
     var author = '';
     if (d && d.author) author = d.author.nickname || d.author.unique_id || '';
     if (!author && d && d.authorInfo) author = d.authorInfo.nickname || d.authorInfo.nickName || '';
+    // 命名用：作者 uid（数字）+ 作品发布时间（秒）。都取不到就给空串，Kotlin 侧据此省略对应段
+    var authorId = '';
+    if (d && d.author && d.author.uid != null) authorId = String(d.author.uid);
+    var createTime = '';
+    if (d && d.create_time != null) createTime = String(d.create_time);
 
     // 标题：优先详情里的 desc；没有就退到 document.title —— 抖音详情页标题就是「<文案> - 抖音」，
     // 去掉尾巴即可，实测与 desc 等价。
@@ -593,6 +610,8 @@ object DouyinParser : VideoParser {
       // desc 才是详情接口里的原始文案，两者不再混用
       desc: (d && d.desc) || '',
       author: author,
+      uid: authorId,
+      createTime: createTime,
       video: video,
       images: images,
       motions: motions,

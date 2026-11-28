@@ -18,6 +18,7 @@
 
 package com.yunx.app.data.repository
 
+import com.yunx.app.data.download.MediaNaming
 import com.yunx.app.data.network.HttpClients
 import com.yunx.app.data.network.video.DetectedVideoLink
 import com.yunx.app.data.network.video.VideoHttp
@@ -28,6 +29,7 @@ import com.yunx.app.data.network.video.VideoParseResult
 import com.yunx.app.data.network.video.VideoParserGateway
 import com.yunx.app.data.network.video.VideoParsers
 import com.yunx.app.data.network.video.VideoPlatform
+import com.yunx.app.data.prefs.SettingsRepository
 import okhttp3.OkHttpClient
 
 /**
@@ -48,7 +50,13 @@ class VideoParseRepository internal constructor(
      * ★ 放成构造参数而不是单例，是为了让上层（或测试）能换一份独立的闸门状态；
      *   生产环境用默认值即可 —— 进程内只有这一个 [VideoParseRepository]，天然全局共享。
      */
-    private val gateway: VideoParserGateway = VideoParserGateway()
+    private val gateway: VideoParserGateway = VideoParserGateway(),
+    /**
+     * 设置仓库：只用来读「详细文件命名」开关（[SettingsRepository.mediaNamingDetailed]）。
+     *
+     * ★ 用构造参数注入而不是取单例，是为了让单测能直接塞一个假的开关状态。
+     */
+    private val settings: SettingsRepository
 ) {
 
     /** 从任意文本里识别并解析视频；识别不到视频链接返回 null（调用方据此回退到网盘解析） */
@@ -68,7 +76,9 @@ class VideoParseRepository internal constructor(
         // Cookie 用「当前生效账号」（主账号优先）；未登录为空串，由解析器决定匿名可用还是提示登录
         val cookie = accounts.activeCookie(resolved.platform)
         // 走总闸而不是直接 parser.parse：节流/熔断/兜底都在网关里，仓库只负责「认链接、取 Cookie」
-        return gateway.parse(resolved, cookie, parser).withSecureMediaUrls()
+        val parsed = gateway.parse(resolved, cookie, parser).withSecureMediaUrls()
+        // 详细命名（设置里默认关闭）：`平台_作者(@ID)_标题_时间_类型_序号.扩展名`，见 MediaNaming
+        return if (settings.mediaNamingDetailed) MediaNaming.detailed(parsed) else parsed
     }
 
     /**

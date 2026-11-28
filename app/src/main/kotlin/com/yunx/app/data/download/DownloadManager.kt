@@ -60,14 +60,7 @@ import okhttp3.Headers
 import kotlin.coroutines.coroutineContext
 import kotlin.math.min
 
-/** 实时下载统计（用于 UI 展示速度/剩余时间/线程数） */
-data class DownloadStats(
-    val speed: Long = 0L,         // 字节/秒
-    val remainMillis: Long = -1L, // 剩余时间（毫秒），未知为 -1
-    val chunkCount: Int = 1,      // 分片（线程）数
-    val mergePercent: Int = -1,
-    val phase: String = ""
-)
+// 实时下载统计 DownloadStats 在同包的 DownloadStats.kt（抽出去是为了能被纯 JVM 单测直接覆盖）
 
 /**
  * 单个「在飞分片」的调试快照（下载调试页用）。
@@ -161,6 +154,12 @@ private const val PREEMPT_ENDGAME_MIN_AGE_MS = 3_000L
 private const val JOB_EXIT_WAIT_MS = 10_000L
 
 /**
+ * 多源测速的最低文件大小：小于这个值就跳过测速。
+ * 每条源要真读 256KB 才测得准，小文件上这笔开销（流量 + 最多 4 秒超时）比调度收益还大。
+ */
+private const val SOURCE_PROBE_MIN_TOTAL = 32L * 1024 * 1024
+
+/**
  * 一个在飞分片的采样状态（慢连接抢占的判定依据，**永久结构，勿删**）。
  *
  * 累加已收字节（每个读块一次 `AtomicLong.addAndGet`，开销可忽略）、记住起点/块大小，供看门狗协程
@@ -226,7 +225,16 @@ class DownloadManager(
     /** 锁屏后保持下载开关（开启时获取 WakeLock 维持 Wi-Fi/CPU） */
     private val keepWhenLockedProvider: () -> Boolean = { true },
     /** 通知栏显示下载速度开关（false 时仅显示通知，隐藏速度） */
-    private val showSpeedProvider: () -> Boolean = { true }
+    private val showSpeedProvider: () -> Boolean = { true },
+    /**
+     * 线程数实测上报（平台、本次并发路数、峰值吞吐字节/秒）。
+     *
+     * 任务成功结束后回调一次，供 `SettingsRepository.recordThreadSample` 累积样本、
+     * 由 `ThreadTuner` 推出该平台的饱和线程数 —— 于是「默认线程数」不再是拍脑袋的常数，
+     * 而是随实际网络与网盘限速策略自己收敛。默认空实现：单测/临时实例不关心这件事。
+     */
+    private val threadLearner: (platform: String, threads: Int, peakBytesPerSec: Long) -> Unit =
+        { _, _, _ -> }
 ) {
     /**
      * ★ 必须与其他调用方共用同一个 cipher 实例（见 [PlaintextCredentialCipher.shared]）：
@@ -466,6 +474,23 @@ class DownloadManager(
      */
     private val taskAltSources = ConcurrentHashMap<Long, List<DownloadSource>>()
 
+    /**
+     * 多源分片的「源健康」：某条直链过期或连续失败就临时摘出轮转（见 [SourceHealth]）。
+     * 与 [taskAltSources] 同寿命，但**跨任务重试保留** —— 直链过期后重试同一个任务，
+     * 坏源不该再被分到分片。
+     */
+    private val taskSourceHealth = ConcurrentHashMap<Long, SourceHealth>()
+
+    /**
+     * 线程数学习用的两个旁路表（与任务同寿命，任务成功结束后消费一次）：
+     * - 峰值吞吐：进度回调里取最大值，用来代表「这个平台在这个线程数下能跑多快」；
+     * - 平台：`runTask` 一开始就登记，[finishDownload] 收尾时据此把实测结果交给 [threadLearner]。
+     *
+     * 不放 DB：这是纯统计信息，进程重启丢了也只是重新学一次；写库会让每次下载多一次 IO。
+     */
+    private val taskPeakSpeed = ConcurrentHashMap<Long, Long>()
+    private val taskPlatforms = ConcurrentHashMap<Long, String>()
+
     /** 已知文件大小（API 返回，避免探测失败）；-1 表示未知 */
     private val taskSizes = ConcurrentHashMap<Long, Long>()
 
@@ -702,6 +727,9 @@ class DownloadManager(
             // 不会有下载协程来消费这几份内存数据了，直接清掉
             taskHeaders.remove(id)
             taskAltSources.remove(id)
+            taskSourceHealth.remove(id)
+            taskPlatforms.remove(id)
+            taskPeakSpeed.remove(id)
             taskMergeAudioHeaders.remove(id)
             taskSizes.remove(id)
             taskFallbackUrls.remove(id)
@@ -1030,6 +1058,9 @@ class DownloadManager(
         sharedSlots.release(id)
         taskHeaders.remove(id)
         taskAltSources.remove(id)
+        taskSourceHealth.remove(id)
+        taskPlatforms.remove(id)
+        taskPeakSpeed.remove(id)
         taskMergeAudioHeaders.remove(id)
         taskSizes.remove(id)
         taskFallbackUrls.remove(id)
@@ -1329,6 +1360,9 @@ class DownloadManager(
         _stats.update { it - id }
         taskHeaders.remove(id)
         taskAltSources.remove(id)
+        taskSourceHealth.remove(id)
+        taskPlatforms.remove(id)
+        taskPeakSpeed.remove(id)
         taskMergeAudioHeaders.remove(id)
         taskFallbackUrls.remove(id)
         // 删除任务同样触发清理回调（如删除网盘临时转存文件）：
@@ -1637,6 +1671,15 @@ class DownloadManager(
                         Log.d(TAG, "runTaskWithRetry: id=$id 网络不可用，等待恢复后续传")
                         continue
                     }
+                    // 死链 / 空间不足 / 权限 / 文件已变：重试只是让任务原地空转 7 秒以上，直接判死
+                    if (!DownloadFailurePolicy.isRetryable(e)) {
+                        Log.w(TAG, "runTaskWithRetry: id=$id 不可重试，直接失败：${e.message}")
+                        DownloadDebugLog.record(
+                            id, "失败",
+                            "不可重试：${DownloadFailurePolicy.userMessage(e)}"
+                        )
+                        throw e
+                    }
                     attempts++
                     if (isTaskActive() && attempts <= maxRetries) {
                         Log.d(TAG, "runTaskWithRetry: id=$id 失败，自动重试 $attempts/$maxRetries：${e.message}")
@@ -1780,6 +1823,9 @@ class DownloadManager(
         if (!isTaskActive()) return
 
         val threadCount = threadProvider(task.platform).coerceAtLeast(1)
+        // 线程数学习：登记平台与峰值基座（本次运行的峰值吞吐由进度回调持续刷新）
+        taskPlatforms[id] = task.platform
+        taskPeakSpeed[id] = 0L
         val chunkDir = chunkDirOf(id).apply { mkdirs() }
         // 分片级校验：本次运行内记录每个分片下载时算出的摘要，合并时逐片重算比对（下面清空旧分片时会一并作废）
         val partDigests = ConcurrentHashMap<String, String>()
@@ -1844,11 +1890,70 @@ class DownloadManager(
             add(DownloadSource(task.url, requestHeaders))
             altSources.forEach { source -> if (source.url.isNotBlank()) add(source) }
         }
-        /** 某个字节偏移所在分片用哪个源：offset / chunkSize 就是分片序号，按序号轮转 */
-        fun sourceOf(offset: Long): DownloadSource =
-            if (sources.size == 1) sources[0] else sources[((offset / chunkSize) % sources.size).toInt()]
+        // ---------- 多源质量调度 ----------
+        // 各条直链的速度常常差一个数量级（网盘给非会员下发的限速节点能被压到会员节点的 1/10 左右），
+        // 均分分片会让整任务被最慢那条拖住；这里先各自实测一小段吞吐，再按速率比例分配分片槽位。
+        // 只有一条源、文件偏小、或全部测速失败时 sourceSlots 退化成「均匀轮转」，与改造前完全一致。
+        val sourceSlots: IntArray = if (sources.size > 1 && total >= SOURCE_PROBE_MIN_TOTAL) {
+            val speeds = coroutineScope {
+                sources.map { source ->
+                    async {
+                        try {
+                            downloader.probeSpeed(source.url, source.headers)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Log.d(TAG, "多源测速异常：${e.message}")
+                            null
+                        }
+                    }
+                }.awaitAll()
+            }
+            val slots = SourceQuality.slots(speeds)
+            DownloadDebugLog.record(
+                id, "源测速",
+                "各源速率=" + speeds.mapIndexed { i, speed ->
+                    "#$i " + (speed?.let { "${it / 1024}KB/s" } ?: "未知")
+                }.joinToString("，") + "；分片槽位=" + slots.joinToString(",")
+            )
+            slots
+        } else {
+            // 不测速（单源 / 小文件）时保持原来的均匀轮转，多源小文件照样分散下发
+            IntArray(sources.size) { it }
+        }
+        // ---------- 源健康降权 ----------
+        // 槽位表按「测速那一刻」的速率分配，但运行期情况会变：某条直链过期（401/403）、被 CDN 单独限流，
+        // 或者源站抽风。以前的表现是每一片都先失败一次、再触发刷新直链，重试额度被白烧。
+        // 这里给每条源记失败次数：直链过期立即冷却，普通失败连攒两次才冷却，30s 后自动恢复。
+        val sourceHealth: SourceHealth? = if (sources.size > 1) {
+            val cached = taskSourceHealth[id]
+            if (cached != null && cached.count == sources.size) {
+                cached
+            } else {
+                SourceHealth(sources.size).also { taskSourceHealth[id] = it }
+            }
+        } else {
+            null
+        }
+
+        /** 某个字节偏移实际落到哪条源的下标：先按槽位表定位，再跳过正在冷却的源（单源恒为 0） */
+        fun sourceIndexAt(offset: Long): Int {
+            if (sources.size == 1) return 0
+            val slot = ((offset / chunkSize) % sourceSlots.size).toInt()
+            val preferred = sourceSlots[slot].coerceIn(0, sources.size - 1)
+            return sourceHealth?.pick(preferred) ?: preferred
+        }
+        fun sourceOf(offset: Long): DownloadSource = sources[sourceIndexAt(offset)]
         if (sources.size > 1) {
-            DownloadDebugLog.record(id, "多源分片", "源数=${sources.size}（含主源）分片按序号轮流使用")
+            DownloadDebugLog.record(id, "多源分片", "源数=${sources.size}（含主源）按实测速率分配分片")
+            // 界面上的「N 源」标注：多源是用户主动开的（多账号/多直链），值得在列表里看得见
+            _stats.update { current ->
+                val base = current[id] ?: DownloadStats()
+                current + (id to base.copy(
+                    sourceCount = sources.size,
+                    sourceNote = sourceHealth?.describe().orEmpty()
+                ))
+            }
         }
 
         val nextIdx = AtomicInteger(0)
@@ -1875,8 +1980,9 @@ class DownloadManager(
                 val diag = InflightChunk(part.start, part.size, worker)
                     .also { it.bytes.set(part.file.length()); it.lastBytes = it.bytes.get() }
                 inflightChunks[key] = diag
-                // 多源分片：这一片交给哪个账号的直链（单源时恒为主源）
-                val src = sourceOf(part.start)
+                // 多源分片：这一片交给哪个账号的直链（单源时恒为主源）；冷却中的源会被跳过
+                val srcIndex = sourceIndexAt(part.start)
+                val src = sources[srcIndex]
                 // 分片级校验：本片（含续传前缀）的摘要，写完即登记，合并时逐片比对
                 val digest = newPartDigest(part.file)
                 try {
@@ -1893,19 +1999,32 @@ class DownloadManager(
                         if (!isTaskActive()) return@downloadChunk
                         speedRecorder.onBytes(new)?.let { speed ->
                             currentSpeed.set(speed)
+                            // 线程数学习：留本次运行的峰值（瞬时值抖动大，只有峰值能代表该并发档位的上限）
+                            taskPeakSpeed.merge(id, speed) { old, newSpeed -> maxOf(old, newSpeed) }
                             val remain = if (speed > 0) (total - new).coerceAtLeast(0) * 1000 / speed else -1L
-                            _stats.update { it + (id to DownloadStats(speed, remain, connections.limit)) }
+                            // copy 而不是重建：多源时的 sourceCount/sourceNote 不能被每次速度更新冲掉
+                            _stats.update { current ->
+                                val base = current[id] ?: DownloadStats()
+                                current + (id to base.withProgress(speed, remain, connections.limit))
+                            }
                         }
                         notifyProgress(id, task.fileName, new, total)
                         persistProgressIfDue(id, new, total, false, lastPersistAt)
                     }
                     if (downloader.hasSourceExpiryFailure(id)) {
+                        // 这条直链已经过期：重试同一片没有意义，先把它摘出轮转，再让上层刷新直链
+                        sourceHealth?.onExpired(srcIndex)
+                        if (sources.size > 1) {
+                            DownloadDebugLog.record(id, "源冷却", "直链过期：${sourceHealth?.describe()}")
+                        }
                         throw java.io.IOException("临时下载链接失效，准备刷新")
                     }
                     // 只在成功时登记摘要：失败/忽略 Range 的片会在后续修复重试里重新算
                     if (result == ChunkResult.OK && digest != null) {
                         partDigests[part.file.name] = digest.digest().toHexDigest()
                     }
+                    // 分片成功 = 这条源当前是通的：清掉它的失败计数
+                    if (result == ChunkResult.OK) sourceHealth?.onSuccess(srcIndex)
                     // 抢占后的结果：这条分片换过连接，最终是续传成功还是仍失败（含换连接后跑出的成绩）
                     if (diag.preemptCount > 0) {
                         DownloadDebugLog.record(
@@ -1916,6 +2035,13 @@ class DownloadManager(
                         )
                     }
                     result
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // 这一片彻底失败（不是取消）：给这条源记一次账，连攒两次就临时摘出轮转。
+                    // 直链过期那条路已经 onExpired 过，不再重复计数。
+                    if (!downloader.hasSourceExpiryFailure(id)) sourceHealth?.onFailure(srcIndex)
+                    throw e
                 } finally { inflightChunks.remove(key) }
             }
         }
@@ -2135,7 +2261,11 @@ class DownloadManager(
             if (!ok2) throw IllegalStateException("下载失败（Range 与完整下载均失败）")
         }
         if (!isTaskActive()) return
-        finishDownload(id, chunkDir, listOf(partFile), task.fileName, 0)
+        // 总大小未知的流式下载（图床不给 Content-Length、服务端不支持 Range）：落盘字节数就是真实大小。
+        // 收尾前把 totalSize 回写成实际大小，否则完成态永远是「0 B」，文件夹组也没有分母、进度条卡 0%
+        val actualSize = partFile.length()
+        dao.updateProgress(id, DownloadTaskEntity.STATUS_DOWNLOADING, actualSize, actualSize)
+        finishDownload(id, chunkDir, listOf(partFile), task.fileName, actualSize)
     }
 
     /** HLS（m3u8 转码流，如 UC play）下载：拉取分片合并 → 保存 → 完成回调 */
@@ -2609,11 +2739,33 @@ class DownloadManager(
         taskCallbacks.remove(id)?.let { cb ->
             runCatching { cb() }
         }
+        // 线程数学习：拿本次运行的峰值吞吐喂给学习器（只有成功完成的任务才计入，
+        // 半途失败的速度是被限速/断流打过的，拿来当「这个线程数能跑多快」会低估）
+        reportThreadLearn(id)
         _stats.update { it - id }
         chunkDir.deleteRecursively()
         DownloadDebugLog.record(
             id, "清理临时文件",
             "分片已随合并边写边删；删除分片目录 ${chunkDir.name}（${chunkFiles.size} 片）"
+        )
+    }
+
+    /**
+     * 线程数学习上报：把「该平台用 N 路并发跑出的峰值吞吐」交给 [threadLearner]。
+     *
+     * 只在任务真正完成时调用一次（失败/暂停的速度是被限速或断流打过的，不能代表该档位的上限），
+     * 两个旁路表随即清空，避免长进程里越攒越多。
+     */
+    private fun reportThreadLearn(id: Long) {
+        val platform = taskPlatforms.remove(id) ?: return
+        val peak = taskPeakSpeed.remove(id) ?: 0L
+        if (peak <= 0L) return
+        val threads = threadProvider(platform).coerceAtLeast(1)
+        runCatching { threadLearner(platform, threads, peak) }
+            .onFailure { Log.d(TAG, "reportThreadLearn: id=$id 上报失败：${it.message}") }
+        DownloadDebugLog.record(
+            id, "线程学习",
+            "平台=$platform 线程=$threads 峰值=${peak / 1024}KB/s（样本够两档后自动调档）"
         )
     }
 

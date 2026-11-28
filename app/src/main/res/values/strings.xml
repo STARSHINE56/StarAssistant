@@ -6,4 +6,8 @@
     <string name="platform_mobile_cloud">移动云盘</string>
     <!-- 系统「选中文本 → 更多」菜单里显示的条目名（见 AndroidManifest 的 ProcessTextLink） -->
     <string name="process_text_action">用星辰助手解析</string>
+    <!-- 控制中心快捷磁贴 -->
+    <string name="dl_tile_label">快捷解析</string>
+    <!-- 剪贴板/悬浮窗相关 -->
+    <string name="quick_resolve_added">已加入下载队列</string>
 </resources>

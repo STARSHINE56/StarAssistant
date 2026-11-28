@@ -34,7 +34,7 @@ internal fun GitHubTokenDialog(onDismiss: () -> Unit, onChanged: (Boolean) -> Un
             text = {
                 Column {
                     Text(
-                        text = "Token 仅用于提升 API 限额（匿名 60/小时，认证后 5000/小时）。经 Android Keystore AES-GCM 加密存储。",
+                        text = "Token 仅用于提升 API 限额（匿名 60/小时，认证后 5000/小时），并保存在应用私有数据中。",
                         style = MaterialTheme.typography.bodySmall
                     )
                     Spacer(Modifier.height(10.dp))

@@ -228,6 +228,8 @@ object BilibiliParser : VideoParser {
             platform = platform,
             title = data.optString("title"),
             author = data.optJSONObject("owner")?.optString("name").orEmpty(),
+            // 命名用的作者 ID：owner.mid（纯数字）；取不到就省略 @ID 段
+            authorId = data.optJSONObject("owner")?.optLong("mid", 0L)?.takeIf { it > 0L }?.toString().orEmpty(),
             avatar = data.optJSONObject("owner")?.optString("face").orEmpty(),
             cover = httpsUrl(data.optString("pic")),
             text = data.optString("desc"),
