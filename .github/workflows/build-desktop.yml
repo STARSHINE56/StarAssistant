@@ -5,6 +5,11 @@ name: Build Desktop (Windows)
 # 需要 msi 时再补 jpackage 那一步（依赖 WiX，先不做）。
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: "桌面版版本号（不含 desktop-v 前缀），例如 1.2.2"
+        required: true
+        default: "1.2.2"
 
 permissions:
   contents: write
@@ -79,14 +84,29 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $tag = "desktop-v1.2.1"
-          $notes = "docs/release-notes/desktop-v1.2.1.md"
+          $version = "${{ inputs.version }}"
+          $tag = "desktop-v$version"
+          $notes = "docs/release-notes/$tag.md"
+          # ★ 桌面版与安卓版共用同一个仓库，但绝不能抢 GitHub 的 "Latest"：
+          #   /releases/latest 是整个仓库的最新 Release，安卓端的更新检查默认走它，
+          #   一旦桌面版成为 latest，安卓用户拿到的就是 Windows zip（而且版本比较直接把
+          #   "desktop-v..." 判成旧版本，全员静默收不到更新）。
+          #   因此桌面版 Release 一律 make_latest=false，Latest 永远留给 vX.Y.Z 的 APK。
           gh release view $tag 2>$null | Out-Null
           if ($LASTEXITCODE -ne 0) {
             if (Test-Path $notes) {
-              gh release create $tag --title "星辰助手桌面版 v1.2.1" --notes-file $notes
+              gh release create $tag --title "星辰助手桌面版 v$version" --notes-file $notes --latest=false
             } else {
-              gh release create $tag --title "星辰助手桌面版 v1.2.1" --generate-notes
+              gh release create $tag --title "星辰助手桌面版 v$version" --generate-notes --latest=false
+            }
+            if ($LASTEXITCODE -ne 0) {
+              # 老版本 gh 不认 --latest=false：退回普通创建，再用 API 关掉 make_latest
+              if (Test-Path $notes) {
+                gh release create $tag --title "星辰助手桌面版 v$version" --notes-file $notes
+              } else {
+                gh release create $tag --title "星辰助手桌面版 v$version" --generate-notes
+              }
+              gh api -X PATCH "repos/${{ github.repository }}/releases/tags/$tag" -F make_latest=false
             }
           }
           gh release upload $tag "output/XingChen-Assistant-desktop-win-x64.zip" --clobber

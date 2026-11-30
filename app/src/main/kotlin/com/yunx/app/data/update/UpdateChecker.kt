@@ -211,6 +211,18 @@ object UpdateChecker {
         return if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
     }
 
+    /**
+     * Release tag 是否属于「应用本体」的版本号（`v1.2.3` / `1.2.3` / `v1.2.3-beta`）。
+     *
+     * 同一个仓库里桌面版单独发 `desktop-v1.2.3`，且它的 published_at 往往比安卓版更晚。
+     * GitHub 的 `/releases/latest`（以及列表接口）不区分「这条 Release 属于哪个产品」，
+     * 于是会把桌面版当成最新版返回——资产里只有 Windows zip，版本比较里 `desktop` 段按 0 处理，
+     * 结果所有安卓用户静默判「已是最新」，再也收不到更新。
+     * 因此凡是拿 Release 当应用更新，必须先过这一层过滤。
+     */
+    internal fun isAppVersionTag(tag: String): Boolean =
+        Regex("^[vV]?\\d+(?:\\.\\d+){1,3}(?:[-+][A-Za-z0-9.+-]+)?$").matches(tag.trim())
+
     internal fun isNewer(release: Release, currentName: String, currentCode: Long): Boolean =
         release.versionCode?.let { it > currentCode } ?: (compareVersions(release.tagName, currentName) > 0)
 
@@ -279,10 +291,16 @@ object UpdateChecker {
             CheckResult.Failure("COS：$cosFailure；GitHub：${github.reason}") else github
     }
 
-    /** 正式版通道：GET /releases/latest，GitHub 保证返回最新的非 Pre-release、非 Draft 版本 */
+    /**
+     * 正式版通道：GET /releases/latest，GitHub 保证返回最新的非 Pre-release、非 Draft 版本。
+     *
+     * ⚠️ 「最新」是**整个仓库**的最新，不是「安卓版最新」：桌面版（`desktop-v*`）发得更晚时，
+     * 这里返回的就是它。拿到非应用版本的 tag 时不直接失败，而是退回列表按发布时间挑第一个应用版本，
+     * 这样桌面版发版不会把安卓端的更新检查整条堵死。
+     */
     private fun requestLatestRelease(repo: String): CheckResult {
-        return when (val body = fetchBody(latestUrl(repo))) {
-            is BodyResult.Error -> CheckResult.Failure(body.reason)
+        when (val body = fetchBody(latestUrl(repo))) {
+            is BodyResult.Error -> return CheckResult.Failure(body.reason)
             is BodyResult.Ok -> {
                 val json = try {
                     JSONObject(body.text)
@@ -290,13 +308,22 @@ object UpdateChecker {
                     Log.e(TAG, "获取最新 Release 失败：响应不是合法 JSON（前 200 字=${body.text.take(200)}）", e)
                     return CheckResult.Failure("响应格式异常")
                 }
-                parseRelease(json)
+                val tag = json.optString("tag_name")
+                if (isAppVersionTag(tag)) return parseRelease(json)
+                Log.w(TAG, "最新 Release 不是应用版本（$tag），改从 Release 列表挑选应用版本")
             }
         }
+        return requestReleaseList(repo, allowPrerelease = false)
     }
 
-    /** 预发布通道：GET /releases（数组、按发布时间倒序），取第一条非 Draft 且带 tag_name 的版本 */
-    private fun requestReleaseList(repo: String): CheckResult {
+    /**
+     * 预发布通道：GET /releases（数组、按发布时间倒序），取第一条「非 Draft 且是应用版本」的 Release。
+     *
+     * [allowPrerelease] = false 时额外跳过 Pre-release，供正式通道回退使用。
+     * 桌面版（`desktop-v*`）同样在这个仓库里，必须按 [isAppVersionTag] 跳过，
+     * 否则列表第一条永远是桌面版，安卓端拿到的是 zip。
+     */
+    private fun requestReleaseList(repo: String, allowPrerelease: Boolean = true): CheckResult {
         return when (val body = fetchBody(listUrl(repo))) {
             is BodyResult.Error -> CheckResult.Failure(body.reason)
             is BodyResult.Ok -> {
@@ -308,10 +335,16 @@ object UpdateChecker {
                 }
                 val json = (0 until array.length())
                     .mapNotNull { array.optJSONObject(it) }
-                    .firstOrNull { !it.optBoolean("draft") && it.optString("tag_name").isNotBlank() }
+                    .firstOrNull { obj ->
+                        val tag = obj.optString("tag_name")
+                        !obj.optBoolean("draft") &&
+                            tag.isNotBlank() &&
+                            isAppVersionTag(tag) &&
+                            (allowPrerelease || !obj.optBoolean("prerelease"))
+                    }
                 if (json == null) {
-                    Log.e(TAG, "获取最新 Release 失败：列表里没有可用版本（全为 Draft 或缺 tag_name）")
-                    return CheckResult.Failure("仓库暂无 Release")
+                    Log.e(TAG, "获取最新 Release 失败：列表里没有应用版本（全为 Draft / 桌面版 / 缺 tag_name）")
+                    return CheckResult.Failure("仓库暂无应用版本 Release")
                 }
                 parseRelease(json)
             }
@@ -355,6 +388,10 @@ object UpdateChecker {
         if (tag.isBlank()) {
             Log.e(TAG, "获取最新 Release 失败：Release 数据缺少版本号")
             return CheckResult.Failure("Release 数据缺少版本号")
+        }
+        if (!isAppVersionTag(tag)) {
+            Log.e(TAG, "跳过非应用版本 Release：$tag")
+            return CheckResult.Failure("最新发布不是应用版本（$tag）")
         }
         val assets = buildList {
             json.optJSONArray("assets")?.let { arr ->

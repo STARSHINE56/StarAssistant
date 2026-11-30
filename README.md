@@ -18,9 +18,12 @@
 
 ## 下载与安装
 
-1. 打开仓库右侧的 **Releases**。
-2. 下载最新版本的 `星辰助手-v*.apk`。
+1. 打开仓库右侧的 **Releases**，带 **Latest** 标记的那条就是安卓版（`vX.Y.Z`）。
+2. 下载 `XingChen-Assistant-vX.Y.Z.apk`。
 3. 在 Android 设备上允许浏览器或文件管理器安装未知来源应用，然后安装 APK。
+
+> 桌面版（Windows）单独发布在 `desktop-v*` 的 Release 里，压缩包名为 `XingChen-Assistant-desktop-win-x64.zip`。
+> 桌面版**不会**标 Latest，安卓端的应用内更新也只认 `vX.Y.Z` 的 APK，两者互不干扰。
 
 正式版本使用独立 Release 密钥签名。升级时必须使用相同签名；请只从本仓库 Releases 下载。
 
