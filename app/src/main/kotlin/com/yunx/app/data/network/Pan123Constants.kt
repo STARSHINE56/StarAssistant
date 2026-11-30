@@ -55,6 +55,14 @@ object Pan123Constants {
     /** 分享下载信息（POST /b/api/share/download/info，需登录+签名） */
     const val SHARE_DOWNLOAD_INFO_URL = "$DOWNLOAD_BASE/b/api/share/download/info"
 
+    /**
+     * 分享批量直链（POST /b/api/v2/file/batch_download_share_info，需登录+签名）。
+     * 一次请求为多条文件生成直链，减少批量下载时的请求数（123 对高频取链有风控）。
+     * 响应形态不稳定：dispatchList 必须与请求的文件数一一对应才按序分配，
+     * 否则一律回退到 [SHARE_DOWNLOAD_INFO_URL] 单文件接口——绝不把同一个直链套给多个文件。
+     */
+    const val SHARE_BATCH_DOWNLOAD_URL = "$DOWNLOAD_BASE/b/api/v2/file/batch_download_share_info"
+
     /** 个人盘文件列表（GET /b/api/file/list/new，需登录+签名） */
     const val FILE_LIST_URL = "$API_BASE/b/api/file/list/new"
 

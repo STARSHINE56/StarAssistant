@@ -589,6 +589,16 @@ class ResolveViewModel(
                     exitMultiSelect()
                     return@launch
                 }
+                // 123 批量预取：一次请求换多条直链（批量接口无法一一对应时返回空表，下面自动逐条回退）。
+                // 其他平台保持原样——默认实现就是逐个取链，预取只会白跑一遍。
+                val prefetchedLinks: Map<String, Result<DownloadLink>> =
+                    if (currentPlatform == SharePlatform.PAN123 && credential.isNotBlank() && tasks.size > 1) {
+                        runCatching {
+                            currentRepo().getShareDownloadLinks(s, tasks.map { it.first }, quarkCred)
+                        }.getOrDefault(emptyMap())
+                    } else {
+                        emptyMap()
+                    }
                 var okCount = 0
                 var failCount = 0
                 var firstFailReason: String? = null
@@ -605,11 +615,12 @@ class ResolveViewModel(
                     runCatching {
                         // 游客态（凭据为空）走游客取链：夸克/UC 分享直链不要求账号，带游客 __pugs 即可下载；
                         // 登录态优先免转存，夸克失败时自动回退到转存取链
-                        val linkResult = if (credential.isBlank()) {
-                            currentRepo().getGuestShareDownloadLink(s, file)
-                        } else {
-                            resolveShareLink(currentRepo(), s, file, quarkCred)
-                        }
+                        val linkResult = prefetchedLinks[file.fid]
+                            ?: if (credential.isBlank()) {
+                                currentRepo().getGuestShareDownloadLink(s, file)
+                            } else {
+                                resolveShareLink(currentRepo(), s, file, quarkCred)
+                            }
                         // ★ 取链失败必须抛出（而不是 getOrNull() 后什么都不做）：批量下载里静默跳过会
                         //   表现为「整个文件夹只加入了几个文件，其余像没发生一样」，用户只会看到下载目录里
                         //   少文件 / 混着上一次的残留，根本不知道是失败了

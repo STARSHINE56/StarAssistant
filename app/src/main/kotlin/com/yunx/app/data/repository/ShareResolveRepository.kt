@@ -31,6 +31,20 @@ interface ShareResolveRepository {
     ): Result<DownloadLink>
 
     /**
+     * 批量取分享直链：默认逐个调用 [getShareDownloadLink]（行为与改动前完全一致），
+     * 平台有批量端点时覆写（目前只有 123 云盘），用于减少批量下载时的请求数。
+     *
+     * @return fid → 结果；顺序与 [files] 一致，失败的条目也在里面（由调用方决定文案）
+     */
+    suspend fun getShareDownloadLinks(
+        session: ShareSession,
+        files: List<ShareFile>,
+        cookie: String
+    ): Map<String, Result<DownloadLink>> = buildMap {
+        files.forEach { put(it.fid, getShareDownloadLink(session, it, cookie)) }
+    }
+
+    /**
      * 免转存取链（登录态）：不把分享文件转存到用户网盘，直接用分享凭证换下载直链 ——
      * 少一次「建目录 → 转存 → 轮询」，不在用户网盘留临时目录，也不会撞夸克的转存去重。
      *

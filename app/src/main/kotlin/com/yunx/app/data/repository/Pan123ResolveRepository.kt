@@ -97,6 +97,45 @@ class Pan123ResolveRepository(
     override suspend fun getDownloadLink(fid: String, cookie: String): Result<DownloadLink> =
         Result.failure(UnsupportedOperationException("123 分享请使用 getShareDownloadLink"))
 
+    /**
+     * 批量取链（123 专属优化）：先用 batch_download_share_info 一次换多条直链，
+     * 只有「批量接口确实返回了与文件一一对应的地址」才采用，其余情况逐条回退单文件接口。
+     * 单文件或未登录时直接走默认实现，不额外发请求。
+     */
+    override suspend fun getShareDownloadLinks(
+        session: ShareSession,
+        files: List<ShareFile>,
+        cookie: String
+    ): Map<String, Result<DownloadLink>> {
+        val token = cookie.ifBlank { tokenProvider() ?: "" }
+        if (token.isBlank() || files.size < 2) {
+            return super<ShareResolveRepository>.getShareDownloadLinks(session, files, cookie)
+        }
+        val prefetched = runCatching {
+            api.getShareDownloadLinksBatch(session.shareId, session.stoken, files, token)
+        }.getOrDefault(emptyMap())
+        return buildMap {
+            files.forEach { file ->
+                val url = prefetched[file.fid]
+                put(
+                    file.fid,
+                    if (url.isNullOrBlank()) {
+                        getShareDownloadLink(session, file, cookie)
+                    } else {
+                        Result.success(
+                            DownloadLink(
+                                fid = file.fid,
+                                filename = file.fname,
+                                downloadUrl = url,
+                                size = file.fsize
+                            )
+                        )
+                    }
+                )
+            }
+        }
+    }
+
     override suspend fun getShareDownloadLink(
         session: ShareSession,
         file: ShareFile,

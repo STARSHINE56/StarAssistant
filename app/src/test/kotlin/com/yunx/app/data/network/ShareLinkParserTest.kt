@@ -113,4 +113,56 @@ class ShareLinkParserTest {
         assertTrue(LanzouConstants.isLanzouHost("wwx.lanzoui.com"))
         assertFalse(LanzouConstants.isLanzouHost("www.ilanzou.com"))
     }
+
+    @Test
+    fun parsesNewShareDomainsAndForms() {
+        // 123 镜像域名 / 无 www / share 子域 / srr 接口，ShareKey 形态保持不变
+        listOf(
+            "https://www.123684.com/s/abcd-efgh" to "abcd-efgh",
+            "https://www.123912.com/s/zz-99" to "zz-99",
+            "https://www.123pan.cn/s/qq-ww" to "qq-ww",
+            "https://123.share.123pan.cn/123pan/aa-bb" to "aa-bb",
+            "https://www.123pan.cn/api/srr?sk=aa-bb&st=s" to "aa-bb"
+        ).forEach { (text, id) ->
+            val parsed = ShareLinkParser.parse(text)!!
+            assertEquals(SharePlatform.PAN123, parsed.platform)
+            assertEquals(id, parsed.shareId)
+        }
+
+        // UC 短链域名 fast.uc.cn
+        assertEquals(SharePlatform.UC, ShareLinkParser.parse("https://fast.uc.cn/s/ff00aa")!!.platform)
+        // 夸克不带 pan 子域
+        assertEquals("enc123", ShareLinkParser.parse("https://quark.cn/s/enc123")!!.shareId)
+        // 百度 yun 子域 / 老式 share/init?surl= 形态
+        assertEquals("xyz", ShareLinkParser.parse("https://yun.baidu.com/s/1xyz?pwd=aaaa")!!.shareId)
+        assertEquals("qq11ww", ShareLinkParser.parse("https://pan.baidu.com/share/init?surl=qq11ww")!!.shareId)
+        // 139 不带 shareweb 的短形态
+        assertEquals("abcDEF", ShareLinkParser.parse("https://yun.139.com/w/i/abcDEF")!!.shareId)
+    }
+
+    @Test
+    fun picksShareLinkAfterUnrelatedLinks() {
+        // 文案里先出现群链接/二维码页，再出现真正的分享链接：必须继续往后找，不能只看第一条 URL
+        val text = "交流群 https://qm.qq.com/cgi-bin/qm/qr?k=abc 夸克网盘 https://pan.quark.cn/s/abc123"
+        val parsed = ShareLinkParser.parse(text)!!
+        assertEquals(SharePlatform.QUARK, parsed.platform)
+        assertEquals("abc123", parsed.shareId)
+    }
+
+    @Test
+    fun decodesPercentEncodedShareText() {
+        val parsed = ShareLinkParser.parse(
+            "https%3A%2F%2Fpan.quark.cn%2Fs%2Fenc123%20%E6%8F%90%E5%8F%96%E7%A0%81%EF%BC%9Aab12"
+        )!!
+        assertEquals(SharePlatform.QUARK, parsed.platform)
+        assertEquals("enc123", parsed.shareId)
+        assertEquals("ab12", parsed.pwd)
+    }
+
+    @Test
+    fun readsPasswordFromFragment() {
+        val parsed = ShareLinkParser.parse("https://pan.xunlei.com/s/VN_abc-123#pwd=x9k2")!!
+        assertEquals("x9k2", parsed.pwd)
+    }
+
 }

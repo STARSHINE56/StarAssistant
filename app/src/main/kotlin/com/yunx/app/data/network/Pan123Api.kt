@@ -263,10 +263,9 @@ class Pan123Api(
         )
         checkOk(json, "获取下载链接失败")
         val data = json.optJSONObject("data") ?: return@withContext null
-        val downloadUrl = data.optString("DownloadURL")
-        if (downloadUrl.isBlank()) return@withContext null
+        val rawUrl = extractRawDownloadUrl(data) ?: return@withContext null
         // download-v2 包装 URL → Base64 解码 params 得真实 CDN 文件 URL（文档 §5.3.1）
-        val decoded = decodeDownloadUrl(downloadUrl) ?: downloadUrl
+        val decoded = decodeDownloadUrl(rawUrl) ?: rawUrl
         // 同样循环跟随可能存在的 redirect_url（auto_redirect=0）
         val realUrl = followRedirectUrl(decoded)
         DownloadLink(
@@ -333,8 +332,7 @@ class Pan123Api(
         )
         checkOk(json, "获取下载链接失败")
         val data = json.optJSONObject("data") ?: return@withContext null
-        val raw = data.optString("DownloadUrl")
-        if (raw.isBlank()) return@withContext null
+        val raw = extractRawDownloadUrl(data) ?: return@withContext null
         // ★ 个人盘同样存在 download-v2?params=<base64> 包装（Web 平台头触发，Web 中转页不是可下载直链）：
         //   统一过 decodeDownloadUrl——能解码就给真实 CDN 直链；直链形态 decode 返回 null 回退 raw。
         //   绝不能用 startsWith("http") 短路：中转页 URL 同样以 http 开头，无法区分。
@@ -792,6 +790,113 @@ class Pan123Api(
      *  - 形态 1：整段 base64（alist 风格）→ 直接解码
      *  - 形态 2：download-v2?params=<base64 URL-safe> → 解码 params
      */
+    /**
+     * 从下载信息响应里提取「原始直链」，兼容 123 在 2026 年用过的三种形态：
+     * 1. `dispatchList[].prefix + downloadPath`（CDN 多线路，取第一条带 prefix 的）；
+     * 2. `DownloadURL / DownloadUrl / downloadUrl / downloadURL / url`（历史主形态）；
+     * 3. `params`（Base64 包装）。
+     * 返回值可能仍是 download-v2 中转地址，调用方还要过 [decodeDownloadUrl]。
+     */
+    private fun extractRawDownloadUrl(data: JSONObject): String? {
+        val path = data.optString("downloadPath")
+        if (path.isNotBlank()) {
+            val dispatch = data.optJSONArray("dispatchList")
+            if (dispatch != null) {
+                for (i in 0 until dispatch.length()) {
+                    val prefix = dispatch.optJSONObject(i)?.optString("prefix").orEmpty()
+                    if (prefix.isNotBlank()) return prefix + path
+                }
+            }
+        }
+        for (key in listOf("DownloadURL", "DownloadUrl", "downloadUrl", "downloadURL", "url")) {
+            val value = data.optString(key)
+            if (value.isNotBlank()) return value
+        }
+        val params = data.optString("params")
+        if (params.isNotBlank()) {
+            return runCatching {
+                String(
+                    Base64.decode(params.replace('-', '+').replace('_', '/'), Base64.DEFAULT),
+                    Charsets.UTF_8
+                )
+            }.getOrNull()?.takeIf { it.startsWith("http", ignoreCase = true) }
+        }
+        return null
+    }
+
+    /**
+     * 分享批量取直链（POST /b/api/v2/file/batch_download_share_info）。
+     *
+     * 只在**能确定一一对应**时返回结果：`dispatchList` 条数与文件数相同、且每项能取到 prefix，
+     * 才按 OrderId 顺序分配；否则返回空表，调用方继续走单文件接口。
+     * 这样批量接口只是省请求，绝不会把某一条直链错误地套给别的文件。
+     *
+     * @return fid → 可用直链（可能仍需 decode），只含确定成功的条目
+     */
+    suspend fun getShareDownloadLinksBatch(
+        shareKey: String,
+        sharePwd: String,
+        files: List<ShareFile>,
+        token: String
+    ): Map<String, String> = withContext(Dispatchers.IO) {
+        if (files.isEmpty()) return@withContext emptyMap()
+        val list = JSONArray()
+        files.forEachIndexed { index, f ->
+            val (s3KeyFlag, etag, _) = decodeToken(f.fidToken)
+            list.put(
+                JSONObject()
+                    .put("FileID", f.fid)
+                    .put("FileId", f.fid)
+                    .put("S3keyFlag", s3KeyFlag)
+                    .put("S3KeyFlag", s3KeyFlag)
+                    .put("Size", f.fsize)
+                    .put("Etag", etag)
+                    .put("OrderId", index + 1)
+            )
+        }
+        val body = JSONObject().put("fileIdList", list)
+        if (sharePwd.isNotBlank()) body.put("SharePwd", sharePwd)
+        val json = runCatching {
+            postAuth(
+                Pan123Constants.SHARE_BATCH_DOWNLOAD_URL,
+                "/b/api/v2/file/batch_download_share_info",
+                body.toString(),
+                token,
+                platform = Pan123Constants.PLATFORM_ANDROID,
+                appVersion = Pan123Constants.APP_VERSION_ANDROID
+            )
+        }.getOrNull() ?: return@withContext emptyMap()
+        val failCode = json.optInt("code", -1)
+        if (failCode != 0) {
+            android.util.Log.w("Pan123Api", "批量取链不可用（code=$failCode），回退单文件接口")
+            return@withContext emptyMap()
+        }
+        val data = json.optJSONObject("data") ?: return@withContext emptyMap()
+        val path = data.optString("downloadPath")
+        val dispatch = data.optJSONArray("dispatchList")
+        val result = linkedMapOf<String, String>()
+        if (dispatch != null && path.isNotBlank() && dispatch.length() == files.size) {
+            for (i in 0 until dispatch.length()) {
+                val item = dispatch.optJSONObject(i) ?: continue
+                val prefix = item.optString("prefix")
+                if (prefix.isBlank()) continue
+                val order = item.optInt("orderId", item.optInt("OrderId", i + 1))
+                val target = files.getOrNull(order - 1) ?: files.getOrNull(i) ?: continue
+                val raw = prefix + path
+                result[target.fid] = decodeDownloadUrl(raw) ?: raw
+            }
+        }
+        if (result.isEmpty() && files.size == 1) {
+            extractRawDownloadUrl(data)?.let { raw ->
+                result[files.first().fid] = decodeDownloadUrl(raw) ?: raw
+            }
+        }
+        if (result.isEmpty()) {
+            android.util.Log.w("Pan123Api", "批量取链响应无法与文件一一对应，回退单文件接口")
+        }
+        result
+    }
+
     private fun decodeDownloadUrl(downloadUrl: String): String? {
         val trimmed = downloadUrl.trim()
         // 形态 1：整段 base64（不含协议头的串）
@@ -850,11 +955,20 @@ class Pan123Api(
     }.getOrNull()
 
     /** 成功判定：code == 0（登录接口除外，为 200） */
+    /**
+     * 业务码判定：123 的失败码里有几个必须单独翻译，否则用户只会看到一句服务端原文。
+     * - 5112：需要登录或付费额度才能取直链；
+     * - 5113 / 5114：本月提取流量已超限（换账号或等下月，重试无用）。
+     */
     private fun checkOk(json: JSONObject, fallback: String) {
         val code = json.optInt("code", -1)
         if (code == 0) return
-        val msg = json.optString("message").ifBlank { fallback }
-        throw IllegalStateException("$msg（code=$code）")
+        val described = when (code) {
+            5112 -> "需要登录或开通付费下载后才能取直链"
+            5113, 5114 -> "本月提取流量已超限，请下月再试或换个账号"
+            else -> json.optString("message").ifBlank { fallback }
+        }
+        throw IllegalStateException("$described（code=$code）")
     }
 
     /** 鉴权 GET（带 auth-key/auth-value 签名头） */
