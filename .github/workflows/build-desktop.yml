@@ -91,20 +91,21 @@ jobs:
           #   /releases/latest 是整个仓库的最新 Release，安卓端的更新检查默认走它，
           #   一旦桌面版成为 latest，安卓用户拿到的就是 Windows zip（而且版本比较直接把
           #   "desktop-v..." 判成旧版本，全员静默收不到更新）。
-          #   因此桌面版 Release 一律 make_latest=false，Latest 永远留给 vX.Y.Z 的 APK。
+          #   因此桌面版 Release 一律 --prerelease + make_latest=false：
+          #   /releases/latest 会跳过 Pre-release，Latest 永远留给 vX.Y.Z 的 APK。
           gh release view $tag 2>$null | Out-Null
           if ($LASTEXITCODE -ne 0) {
             if (Test-Path $notes) {
-              gh release create $tag --title "星辰助手桌面版 v$version" --notes-file $notes --latest=false
+              gh release create $tag --title "星辰助手桌面版 v$version" --notes-file $notes --latest=false --prerelease
             } else {
-              gh release create $tag --title "星辰助手桌面版 v$version" --generate-notes --latest=false
+              gh release create $tag --title "星辰助手桌面版 v$version" --generate-notes --latest=false --prerelease
             }
             if ($LASTEXITCODE -ne 0) {
               # 老版本 gh 不认 --latest=false：退回普通创建，再用 API 关掉 make_latest
               if (Test-Path $notes) {
-                gh release create $tag --title "星辰助手桌面版 v$version" --notes-file $notes
+                gh release create $tag --title "星辰助手桌面版 v$version" --notes-file $notes --prerelease
               } else {
-                gh release create $tag --title "星辰助手桌面版 v$version" --generate-notes
+                gh release create $tag --title "星辰助手桌面版 v$version" --generate-notes --prerelease
               }
               gh api -X PATCH "repos/${{ github.repository }}/releases/tags/$tag" -F make_latest=false
             }
