@@ -25,6 +25,9 @@ import kotlinx.coroutines.coroutineScope
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Locale
+import kotlinx.coroutines.withTimeoutOrNull
+import com.xingchen.assistant.R
+import com.yunx.app.util.AppStrings
 
 /**
  * 微博解析器（移植自参考实现 `maibot-platform-parser/core/parsers/weibo.py`）。
@@ -326,6 +329,7 @@ object WeiboParser : VideoParser {
     }
 
     /** 微博正文里的 `&lt;br /&gt;` 换成换行，再去掉其余 HTML 标签（参考实现 text_content 原样移植） */
+
     private fun cleanStatusText(raw: String): String =
         raw.replace("<br />", "\n").replace(Regex("<[^>]*>"), "")
 
