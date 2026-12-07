@@ -110,7 +110,7 @@ class TileIntentRouterTest {
 
     @Test
     fun c139CommandGoesToResolve() {
-        resolveText("复制这段内容打开移动云盘 /abcDEF123:/ 提取码：8x7y")
+        resolveText("复制这段内容打开移动云盘 /*abcDEF123:/ 提取码：8x7y")
     }
 
     @Test
