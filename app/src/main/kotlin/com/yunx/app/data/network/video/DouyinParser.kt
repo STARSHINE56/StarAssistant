@@ -913,7 +913,11 @@ private fun JSONObject.optStringAny(vararg keys: String): String {
 
 private fun JSONObject.optLongAny(vararg keys: String): Long {
     for (key in keys) {
-        if (!isNull(key)) return optLong(key, 0L)
+        if (isNull(key)) continue
+        // 页面里 createTime 有时是字符串（JS 侧 String() 过），直接 optLong 会拿到 0
+        val direct = optLong(key, 0L)
+        if (direct != 0L) return direct
+        optString(key, "").trim().toLongOrNull()?.let { return it }
     }
     return 0L
 }

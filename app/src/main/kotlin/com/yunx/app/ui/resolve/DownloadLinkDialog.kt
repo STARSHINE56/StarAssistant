@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yunx.app.data.network.model.DownloadLink
+import com.yunx.app.data.network.BaiduP2pSpec
 
 /**
  * 下载确认弹窗。
@@ -50,6 +51,8 @@ fun DownloadLinkDialog(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isP2p = BaiduP2pSpec.isP2p(link.downloadUrl)
+
     AlertDialog(
         onDismissRequest = onDismiss,
 
@@ -65,10 +68,20 @@ fun DownloadLinkDialog(
         text = {
             Column {
                 Text(
-                    text = "文件已准备好，可以开始下载。",
+                    text = if (isP2p) "百度 P2P 任务已生成（只下载、不上传做种）" else "文件已准备好，可以开始下载。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+
+                if (isP2p) {
+                    Text(
+                        text = "该任务使用 Seed / POP / TPDATA 取分片，不是可直接复制的 HTTP 直链。" +
+                            "本机只发起下载请求，不监听端口、不接受上传。",
+                        modifier = Modifier.padding(top = 8.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
 
                 if (link.size > 0L) {
                     Text(

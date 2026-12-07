@@ -333,7 +333,12 @@ class BaiduCloudViewModel(
                     size = target.fsize,
                     headers = mapOf(
                         "Cookie" to cookie(),
-                        "User-Agent" to BaiduConstants.UA_NETDISK
+                        // P2P 快照由内置下载器接管（自带 UA_P2SP），CDN 直链沿用旧 UA。
+                        "User-Agent" to if (BaiduP2pSpec.isP2p(url)) {
+                            BaiduConstants.UA_P2SP
+                        } else {
+                            BaiduConstants.UA_NETDISK
+                        }
                     ),
                     sourceFileId = target.fidToken,
                     sourceType = com.yunx.app.data.download.DownloadSourceType.CLOUD
