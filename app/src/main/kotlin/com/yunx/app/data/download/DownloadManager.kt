@@ -161,6 +161,33 @@ private const val PREEMPT_ENDGAME_MIN_AGE_MS = 3_000L
 private const val JOB_EXIT_WAIT_MS = 10_000L
 
 /**
+ * 下载列表兜底条数：轻量投影仍然超出 CursorWindow 时只展示最近这么多条。
+ * 200 条 × 单行约 1KB 远低于 2MB 窗口上限，保证极端情况下列表还能渲染而不是崩溃。
+ */
+private const val TASK_LIST_FALLBACK_LIMIT = 200
+
+/**
+ * 下载引擎分流策略（纯函数，便于单测）：
+ * - 需要本地后处理、GitHub 镜像回退、P2P 快照只能走内置下载器；
+ * - 百度选择 P2P 模式时全局固定走内置下载器，即使本次取链失败回退到 CDN；
+ *   这样 P2P/CDN 混合调度、断点分片和"只下载不上传"逻辑始终由同一实现负责。
+ */
+internal fun shouldUseEngineForTask(
+    platform: String,
+    needMerge: Boolean,
+    engine: String,
+    engineInstalled: Boolean,
+    baiduDownloadMode: String
+): Boolean =
+    !needMerge &&
+        platform != DownloadPlatform.GITHUB &&
+        !(platform == DownloadPlatform.BAIDU &&
+            baiduDownloadMode == SettingsRepository.BAIDU_DOWNLOAD_MODE_P2P) &&
+        engine == SettingsRepository.ENGINE_GOPEED &&
+        engineInstalled
+
+
+/**
  * 多源测速的最低文件大小：小于这个值就跳过测速。
  * 每条源要真读 256KB 才测得准，小文件上这笔开销（流量 + 最多 4 秒超时）比调度收益还大。
  */

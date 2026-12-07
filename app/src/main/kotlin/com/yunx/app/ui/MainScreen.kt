@@ -438,7 +438,12 @@ fun MainScreen(
 
             com.yunx.app.data.download.DownloadPlatform.BAIDU -> {
                 val account = baiduRepository.getAccount() ?: return@refresher null
-                val url = baiduApi.locateDownload(task.sourceFileId, account.cookie)
+                val url = baiduApi.locateDownload(
+                    path = task.sourceFileId,
+                    fsId = task.sourceFileId,
+                    cookie = account.cookie,
+                    fileSize = task.totalSize
+                )
                 com.yunx.app.data.download.CloudDownloadSource(
                     url = url,
                     fileName = task.fileName,

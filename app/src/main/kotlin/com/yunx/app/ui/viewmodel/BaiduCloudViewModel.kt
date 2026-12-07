@@ -314,27 +314,28 @@ class BaiduCloudViewModel(
     private var pendingDownload: PendingDownload? = null
 
     /** 下载文件：取直链 → 弹出下载确认弹窗（对齐解析页行为，确认后入队） */
-    fun downloadFile() {
-        val file = actionFile ?: return
+    fun downloadFile(file: ShareFile? = actionFile) {
+        val target = file ?: return
         viewModelScope.launch {
             isOperating = true
             try {
-                val url = api.locateDownload(file.fidToken, cookie())
+                val ck = cookie()
+                val url = api.locateDownload(target.fidToken, target.fid, ck)
                 val link = DownloadLink(
-                    fid = file.fidToken,
-                    filename = file.fname,
+                    fid = target.fidToken,
+                    filename = target.fname,
                     downloadUrl = url,
-                    size = file.fsize
+                    size = target.fsize
                 )
                 pendingDownload = PendingDownload(
                     url = url,
-                    fileName = file.fname,
-                    size = file.fsize,
+                    fileName = target.fname,
+                    size = target.fsize,
                     headers = mapOf(
                         "Cookie" to cookie(),
                         "User-Agent" to BaiduConstants.UA_NETDISK
                     ),
-                    sourceFileId = file.fidToken,
+                    sourceFileId = target.fidToken,
                     sourceType = com.yunx.app.data.download.DownloadSourceType.CLOUD
                 )
                 downloadLink = link // 弹下载确认弹窗（长按直链可复制）

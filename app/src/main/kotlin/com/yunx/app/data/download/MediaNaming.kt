@@ -62,6 +62,26 @@ object MediaNaming {
         else -> "video"
     }
 
+    fun folderName(result: VideoParseResult): String {
+        val authorPart = buildString {
+            val name = truncate(DownloadPathPolicy.sanitizeName(result.author.trim()), 20)
+            if (name.isNotBlank()) append(name)
+            val id = result.authorId.trim()
+            if (id.isNotBlank()) append("(@").append(DownloadPathPolicy.sanitizeName(id)).append(")")
+        }
+        val timePart = formatPublishTime(result.timestampSeconds)
+        val parts = mutableListOf(platformTag(result.platform))
+        if (authorPart.isNotBlank()) parts += authorPart
+        if (timePart.isNotBlank()) parts += timePart
+        // 兜底：作者与时间都缺时用作品 ID（URL 最后一段）区分，避免所有作品落进同一个「wb」目录
+        if (authorPart.isBlank() && timePart.isBlank()) {
+            result.url.substringAfterLast('/').substringBefore('?')
+                .takeIf { it.isNotBlank() }
+                ?.let { parts += DownloadPathPolicy.sanitizeName(it) }
+        }
+        return parts.joinToString("_").take(80)
+    }
+
     /** 生成详细命名后的结果（不修改入参，返回副本） */
     fun detailed(result: VideoParseResult): VideoParseResult {
         val total = result.medias.size

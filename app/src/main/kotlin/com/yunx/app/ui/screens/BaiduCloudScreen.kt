@@ -464,7 +464,7 @@ fun BaiduCloudScreen(
                             count = viewModel.selected.size,
                             actions = listOf(
                                 MultiSelectAction("下载", Icons.Outlined.Download, MaterialTheme.colorScheme.primary) {
-                                    maybeShowBaiduLimit(viewModel.selected, "batch") { viewModel.downloadSelected() }
+                                    maybeShowBaiduLimit(viewModel.selected) { viewModel.downloadSelected() }
                                 },
                                 MultiSelectAction("分享", Icons.Outlined.Share, MaterialTheme.colorScheme.primary) {
                                     batchInitial = BatchStep.SHARE

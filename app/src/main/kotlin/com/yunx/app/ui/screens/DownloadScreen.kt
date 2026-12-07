@@ -1326,7 +1326,7 @@ internal fun formatRemain(millis: Long): String {
     }
 }
 
-private fun openSavedFile(context: android.content.Context, savePath: String) {
+internal fun openSavedFile(context: android.content.Context, savePath: String) {
     if (savePath.isBlank()) return
     val uri = if (savePath.startsWith("content://")) {
         Uri.parse(savePath)
