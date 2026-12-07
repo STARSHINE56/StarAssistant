@@ -347,3 +347,17 @@ fun BaiduLoginScreen(
         )
     }
 }
+
+/**
+ * 读取百度登录 Cookie。
+ *
+ * 不能只读 `https://pan.baidu.com` 的单次结果就落库：登录跳转期间 WebView 会分步写入
+ * BDUSS 与 Pan 域 STOKEN，且中间态会出现裸 `undefined`。这里交给
+ * [BaiduConstants.extractCookies] 合并 Pan 域与根域、清洗无效项；
+ * 调用方再通过稳定采样与 `gettemplatevariable` 校验决定是否保存。
+ */
+private fun readBaiduCookies(flush: Boolean = false): String {
+    val manager = CookieManager.getInstance()
+    if (flush) manager.flush()
+    return BaiduConstants.extractCookies { manager.getCookie(it) }
+}

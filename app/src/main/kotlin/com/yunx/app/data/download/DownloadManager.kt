@@ -9,11 +9,14 @@ import com.yunx.app.util.DownloadFileNames
 import com.yunx.app.util.LogRedactor
 import com.yunx.app.data.db.DownloadTaskDao
 import com.yunx.app.data.db.DownloadTaskEntity
+import com.yunx.app.data.db.DownloadTaskSummary
 import com.yunx.app.data.gopeed.GopeedEngine
 import com.yunx.app.data.prefs.SettingsRepository
 import com.yunx.app.data.security.CredentialCipher
 import com.yunx.app.data.security.PlaintextCredentialCipher
 import com.yunx.app.data.network.HttpClients
+import com.yunx.app.data.network.BaiduConstants
+import com.yunx.app.data.network.BaiduP2pSpec
 import okhttp3.Request
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -21,6 +24,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
@@ -31,6 +35,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.ensureActive
@@ -336,7 +343,7 @@ class DownloadManager(
             value /= 1024
             i++
         }
-        return String.format("%.1f %s", value, units[i])
+        return "%.1f %s"
     }
 
     /**
@@ -416,9 +423,9 @@ class DownloadManager(
 
     /** 字节数转可读文本（抢占日志用） */
     private fun diagSize(bytes: Long): String = when {
-        bytes >= 1024L * 1024 * 1024 -> String.format("%.2fGB", bytes / 1073741824.0)
-        bytes >= 1024L * 1024 -> String.format("%.1fMB", bytes / 1048576.0)
-        bytes >= 1024L -> String.format("%.1fKB", bytes / 1024.0)
+        bytes >= 1024L * 1024 * 1024 -> "%.2fGB"
+        bytes >= 1024L * 1024 -> "%.1fMB"
+        bytes >= 1024L -> "%.1fKB"
         else -> "${bytes}B"
     }
 
@@ -525,6 +532,16 @@ class DownloadManager(
     private val taskPartDigests = ConcurrentHashMap<Long, ConcurrentHashMap<String, String>>()
 
     /**
+     * 百度 P2P 任务「带进度失败」的连续次数（taskId → 次数）。
+     *
+     * ★ Seed/fgid/密钥过期后重试只会一直失败。已有分片时不能整任务丢掉进度，也不能无限重试：
+     *   连续失败达到阈值后保留 part、改用同一套 1 MiB 分片计划从 locatedownload 下发的明文 CDN
+     *   续传（见 [runTask] 的 P2P 分支与 [BaiduP2pDownloader.downloadCdnRange]）。
+     *   任务结束时清理，避免影响下一次全新下载。
+     */
+    private val p2pResumeFailures = ConcurrentHashMap<Long, Int>()
+
+    /**
      * 为某个分片准备分片级校验摘要：先把**断点续传已有的前缀**喂进去，之后由
      * [ChunkDownloader.downloadChunk] 在写入时增量更新（全程只多读一次前缀，不额外读整个分片）。
      * ★ 前缀读取失败时返回 null（这一片放弃校验）：校验只做"额外保险"，绝不能把正常下载弄挂。
@@ -613,7 +630,26 @@ class DownloadManager(
      *  改为按时间节流落盘，UI 进度由内存 _stats 高频展示、DB 低频持久化（断点续传最多丢几百 ms 进度）。 */
     private val progressPersistIntervalMs = 500L
 
-    val tasks: Flow<List<DownloadTaskEntity>> = dao.observeAll()
+    /**
+     * 下载页任务流：只读轻量投影（[DownloadTaskDao.observeSummaries]），不再一次性加载
+     * 请求头 / 多源直链 / 音轨等大字段 —— 那正是 issue #306 里 CursorWindow NO_MEMORY 崩溃的根因。
+     *
+     * 大字段按 id 单独取（`dao.get`），下载执行链路完全不受影响。
+     * 若投影在历史任务极多时仍超窗，退化为最近 [TASK_LIST_FALLBACK_LIMIT] 条，不让整个页面崩掉。
+     */
+    val tasks: Flow<List<DownloadTaskEntity>> = dao.observeSummaries()
+        .map { list -> list.map(DownloadTaskSummary::toUiEntity) }
+        .catch { e ->
+            if (e !is IllegalStateException) throw e
+            DiagnosticLog.warn(
+                DiagnosticLog.DOWNLOAD, "download_list_cursor_overflow",
+                "任务列表 CursorWindow 读取失败，退化为最近 $TASK_LIST_FALLBACK_LIMIT 条：${e.message}"
+            )
+            emitAll(
+                dao.observeRecentSummaries(TASK_LIST_FALLBACK_LIMIT)
+                    .map { list -> list.map(DownloadTaskSummary::toUiEntity) }
+            )
+        }
 
     /** 入队并立即开始下载 */
     suspend fun enqueue(
@@ -647,8 +683,9 @@ class DownloadManager(
         mergeAudioHeaders: Map<String, String> = emptyMap(),
         /**
          * 动图（Live Photo）的**动图资源直链**（微博 `.mov` / 抖音 mp4）。
-         * 非空 = 先下 [url] 的静图与该资源，再合成为一张「动态照片」（Motion Photo 单文件，
-         * 见 `MotionPhotoWriter`），产物仍是 `.jpg`；空 = 普通单文件下载。
+         * 非空 = 先下 [url] 的静图与该资源，再合成为相册认可的动态照片；默认产物是 `.jpg`，
+         * iQOO Neo9S Pro+（V2403A）保存为同 ID 的 JPG + MP4 双文件（见 `MotionPhotoWriter`）。
+         * 空 = 普通单文件下载。
          * 带动图的任务同样**强制走内置下载器**（引擎不支持合成）。
          */
         motionUrl: String = "",
@@ -742,7 +779,11 @@ class DownloadManager(
         }
         if (shouldUseEngine(
                 taskPlatform,
-                needMerge = mergeAudioUrl.isNotBlank() || motionUrl.isNotBlank() || audioOnly
+                needMerge = mergeAudioUrl.isNotBlank() ||
+                    motionUrl.isNotBlank() ||
+                    audioOnly ||
+                    // P2P 快照只有本项目内置下载器认识；Gopeed 会把它当未知协议。
+                    BaiduP2pSpec.isP2p(url)
             )
         ) {
             // 任务登记、下载页展示、完成清理回调都与内置下载器完全一致，只有「执行」交给 Gopeed 引擎
@@ -776,10 +817,13 @@ class DownloadManager(
      * **需要本地后处理的任务**（DASH 合轨、动图合成、抽取音轨 —— 引擎都没有这些能力）也始终用内置下载器。
      */
     private fun shouldUseEngine(platform: String, needMerge: Boolean = false): Boolean =
-        !needMerge &&
-            platform != DownloadPlatform.GITHUB &&
-            settings.downloadEngine == SettingsRepository.ENGINE_GOPEED &&
-            GopeedEngine.isInstalled(context)
+        shouldUseEngineForTask(
+            platform = platform,
+            needMerge = needMerge,
+            engine = settings.downloadEngine,
+            engineInstalled = GopeedEngine.isInstalled(context),
+            baiduDownloadMode = settings.baiduDownloadMode
+        )
 
     /**
      * 磁力链接是否可下：返回 null = 可以（交给引擎），否则是给用户看的拦截原因。
@@ -1238,6 +1282,7 @@ class DownloadManager(
                     // 任务协程已结束，在飞表不会再更新：撤掉下载调试的登记（否则会留下一个空表占位）
                     activeChunkMaps.remove(id)
                     taskPartDigests.remove(id)
+                    p2pResumeFailures.remove(id)
                     // 只移除自己注册的 deferred：
                     // 若暂停后立即恢复（新 job 已注册到同一 id），不能误删新任务的注册，
                     // 否则新任务将无法再被暂停/删除（后台继续下载）
@@ -1319,8 +1364,16 @@ class DownloadManager(
                         (it.name.startsWith("seg_") && it.name.endsWith(".part"))
                 }
                 ?.sumOf { it.length() } ?: 0L
-            val t = dao.get(id)
-            if (t != null && real > t.downloadedSize) {
+            val t = dao.get(id) ?: return@launch
+            // ★ 已完成/已失败的任务不能被「暂停」覆盖：点击暂停时任务恰好刚收尾，旧逻辑会把
+            //   COMPLETED 改写成 PAUSED。而删除对话框只在 COMPLETED 时才提供「同时删除本地文件」，
+            //   用户删掉任务后已保存的文件留在下载目录，重新下载同名文件就会多出一份（issue #245）。
+            if (t.status == DownloadTaskEntity.STATUS_COMPLETED ||
+                t.status == DownloadTaskEntity.STATUS_FAILED
+            ) {
+                return@launch
+            }
+            if (real > t.downloadedSize) {
                 dao.updateProgress(id, DownloadTaskEntity.STATUS_PAUSED, real, t.totalSize)
             } else {
                 dao.updateStatus(id, DownloadTaskEntity.STATUS_PAUSED)
@@ -1786,6 +1839,73 @@ class DownloadManager(
             Log.d(TAG, "runTask: id=$id HLS 转码流下载 origin=${LogRedactor.url(task.url)}")
             hlsDownload(id, task, headers)
             return
+        }
+
+        // 百度 P2P 快照不是 HTTP URL，不能交给大小探测。
+        // 失败分三种处理：
+        // 1) 还没有任何分片 → 直接换成快照内置的明文 CDN，走通用分片下载；
+        // 2) 已有分片、首次失败 → 交给 runTaskWithRetry 再试（避免一次节点抖动丢进度）；
+        // 3) 已有分片、连续失败达到阈值 → 保留 part，改用**同一套分片计划**从 CDN 续传
+        //    （Seed/fgid/密钥过期后重试只会一直失败，不能让用户删任务重下）。
+        val p2pSpec = BaiduP2pSpec.decode(task.url)
+        if (p2pSpec != null) {
+            val p2pFallback = p2pSpec.cdnUrls.firstOrNull()
+            // 用户关掉「下载重试」时第一次带进度失败就直接切 CDN，否则先用一次重试探抖动。
+            val p2pCdnThreshold = if (retryCountProvider() > 0) 2 else 1
+            // 上一次运行已经判定「改走 CDN 续传」时，直接跳过 Seed 控制面。
+            var cdnOnly = (p2pResumeFailures[id] ?: 0) >= p2pCdnThreshold
+            while (true) {
+                try {
+                    p2pDownload(id, task, p2pSpec, headers, cdnOnly)
+                    p2pResumeFailures.remove(id)
+                    return
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (p2pFallback.isNullOrBlank()) throw e
+                    val progressed = chunkDirOf(id).walkTopDown()
+                        .filter { it.isFile && it.name.startsWith("part_") }
+                        .sumOf { it.length() }
+                    if (progressed <= 0L) {
+                        Log.w(
+                            TAG,
+                            "runTask: id=$id P2P 初始化失败，回退 CDN：${e.message}"
+                        )
+                        DownloadDebugLog.record(
+                            id, "P2P 回退 CDN",
+                            "尚未产生分片，切换到 ${LogRedactor.url(p2pFallback)}：" +
+                                (e.message ?: e.javaClass.simpleName)
+                        )
+                        DiagnosticLog.warn(
+                            DiagnosticLog.DOWNLOAD, "baidu_p2p_cdn_fallback",
+                            "task=$id | ${e.message}"
+                        )
+                        chunkDirOf(id).deleteRecursively()
+                        taskPartDigests.remove(id)
+                        p2pResumeFailures.remove(id)
+                        task = task.copy(url = p2pFallback)
+                        break
+                    }
+                    val failures = p2pResumeFailures.merge(id, 1, Int::plus) ?: 1
+                    if (!cdnOnly && failures < p2pCdnThreshold) throw e
+                    if (cdnOnly) throw e
+                    cdnOnly = true
+                    Log.w(
+                        TAG,
+                        "runTask: id=$id P2P 连续失败 $failures 次（已下载 $progressed 字节），" +
+                            "保留分片改走 CDN 续传：${e.message}"
+                    )
+                    DownloadDebugLog.record(
+                        id, "P2P 转 CDN 续传",
+                        "失败 $failures 次后保留 $progressed 字节，改用 CDN 补齐：" +
+                            (e.message ?: e.javaClass.simpleName)
+                    )
+                    DiagnosticLog.warn(
+                        DiagnosticLog.DOWNLOAD, "baidu_p2p_resume_via_cdn",
+                        "task=$id | failures=$failures | progressed=$progressed | ${e.message}"
+                    )
+                }
+            }
         }
 
         // 总大小以服务器探测为准（Range0-0 的 Content-Range 是真实总大小），
@@ -2440,9 +2560,8 @@ class DownloadManager(
     /**
      * 动图（Live Photo）合成下载：静图 + 动图资源各自下载 → 合成一张「动态照片」→ 保存 → 完成回调。
      *
-     * ★ 产物是**一个 `.jpg`**，内部是 Motion Photo 单文件（静图 + 尾部追加 MP4 + XMP，见
-     *   [MotionPhotoWriter]）：安卓相册（小米/OPPO/vivo 系）会显示成「会动的照片」；
-     *   换到 iPhone 上只是普通图片（苹果的 Live Photo 是另一种「静图 + 配对 MOV」两文件格式）。
+     * ★ 默认产物是**一个 `.jpg`**，内部是 Motion Photo 单文件（静图 + 尾部追加 MP4 + XMP）。
+     *   iQOO Neo9S Pro+ 则保存为 JPG + MP4 双文件，两种结构均见 [MotionPhotoWriter]。
      * ★ 动图资源不是 mp4 时（微博的动图是 `.mov`）先 [DashMuxer.remuxToMp4] 换封装 —— 不重编码。
      * ★ 与 [dashMergeDownload] 同样的取舍：**单连接流式下载**（两段都不切片），全程只在 cache
      *   临时目录里操作、成功保存后才清理；任何一步失败都抛错，由上层落成带原因的失败任务，
@@ -2458,6 +2577,8 @@ class DownloadManager(
         val motionFile = File(workDir, "motion.bin")
         val remuxedFile = File(workDir, "motion.mp4")
         val mergedFile = File(workDir, "motion_photo.jpg")
+        val vivoImageFile = File(workDir, "vivo_photo.jpg")
+        val vivoVideoFile = File(workDir, "vivo_video.mp4")
         val progress = AtomicLong(0L)
         val lastAt = AtomicLong(0L)
         // 静图与动图两段的 Content-Length 累加作为任务总大小（与 DASH 合轨同一口径）
@@ -2490,6 +2611,13 @@ class DownloadManager(
             // 成功、失败、取消一律清临时文件
             workDir.deleteRecursively()
         }
+    }
+
+    private fun pairedMotionNames(fileName: String): Pair<String, String> {
+        val dot = fileName.lastIndexOf('.')
+        val base = if (dot > 0) fileName.substring(0, dot) else fileName
+        val stamp = System.currentTimeMillis()
+        return "${base}_$stamp.jpg" to "${base}_${stamp}.mp4"
     }
 
     /**
@@ -2597,6 +2725,154 @@ class DownloadManager(
         }
 
     /**
+     * 百度 P2P 任务：按 1 MiB 原生分片下载，再把完整 part 交给通用合并/保存流程。
+     *
+     * 并发上限固定 8：POP 节点的单文件承载能力没有 CDN 那样的公开阈值，
+     * 8 路能明显缩短建连等待，又不会把节点打挂后触发整段回退。
+     */
+    private suspend fun p2pDownload(
+        id: Long,
+        task: DownloadTaskEntity,
+        spec: BaiduP2pSpec,
+        headers: Map<String, String>,
+        /** true = 跳过 Seed 控制面，直接按同一套分片计划从 locatedownload 明文 CDN 续传。 */
+        cdnOnly: Boolean = false
+    ) {
+        if (!isTaskActive()) return
+        var useCdn = cdnOnly
+        val total = spec.fileSize
+        if (total <= 0L) throw IllegalStateException("百度 P2P 文件大小非法：$total")
+        val range = BaiduConstants.P2P_RANGE_SIZE.toLong()
+        val totalRanges = ((total + range - 1) / range).toInt()
+        // 并发数可由设置页覆盖；仍受平台线程数与总片数约束。
+        val configuredWorkers = settings.baiduP2pWorkers.coerceAtLeast(1)
+        val workers = min(
+            threadProvider(task.platform).coerceAtLeast(1),
+            configuredWorkers
+        ).coerceAtMost(totalRanges).coerceAtLeast(1)
+        val rawChunk = (total + workers - 1) / workers
+        val chunkSize = ((rawChunk + range - 1) / range) * range
+        val chunkCount = ((total + chunkSize - 1) / chunkSize).toInt().coerceAtLeast(1)
+        val actualWorkers = min(workers, chunkCount)
+        val chunkDir = chunkDirOf(id).apply { mkdirs() }
+        val plan = "p2p chunks=$chunkCount total=$total fgid=${spec.fgid.take(16)}"
+        val planFile = File(chunkDir, "plan.txt")
+        if (planFile.exists() && planFile.readText() != plan) {
+            Log.w(TAG, "p2pDownload: id=$id P2P 分片计划变化，清空旧 part")
+            chunkDir.deleteRecursively()
+            chunkDir.mkdirs()
+            // 旧分片已作废：失败计数与「CDN 续传」判定一并复位。
+            p2pResumeFailures.remove(id)
+            useCdn = false
+        }
+        planFile.writeText(plan)
+
+        val parts = (0 until chunkCount).map { i ->
+            val start = i.toLong() * chunkSize
+            val end = minOf(start + chunkSize, total) - 1
+            val expected = end - start + 1
+            File(chunkDir, "part_$i").also { part ->
+                val length = part.length()
+                if (length > expected) {
+                    java.io.RandomAccessFile(part, "rw").use { it.setLength(expected) }
+                } else if (length < expected && length % range != 0L) {
+                    // 只可能是上次进程死在 append 中间；完整 1 MiB 块之前的数据才可信。
+                    java.io.RandomAccessFile(part, "rw").use { it.setLength(length - length % range) }
+                }
+            }
+        }
+        val partDigests = ConcurrentHashMap<String, String>()
+        taskPartDigests[id] = partDigests
+        val downloaded = AtomicLong(0L)
+        parts.forEachIndexed { i, part ->
+            val start = i.toLong() * chunkSize
+            val end = minOf(start + chunkSize, total) - 1
+            downloaded.addAndGet(part.length().coerceIn(0L, end - start + 1))
+        }
+        val initial = minOf(downloaded.get(), total)
+        downloaded.set(initial)
+        dao.updateProgress(id, DownloadTaskEntity.STATUS_DOWNLOADING, initial, total)
+        _stats.update { it + (id to DownloadStats(0L, -1L, actualWorkers)) }
+        val lastPersistAt = AtomicLong(0L)
+        val speedRecorder = SpeedRecorder()
+        DiagnosticLog.log(
+            DiagnosticLog.DOWNLOAD, "baidu_p2p_plan", taskId = id, status = "downloading", size = total,
+            summary = "workers=$actualWorkers chunkSize=$chunkSize chunks=$chunkCount 已有=$initial"
+        )
+
+        val downloaderP2p = BaiduP2pDownloader(
+            slowNodeWindowMillis = settings.baiduP2pSlowSeconds * 1000L,
+            slowNodeMinBytesPerSecond = settings.baiduP2pSlowKbps * 1024L,
+            slowNodeMinRemainBytes = settings.baiduP2pMinRemainKb * 1024L
+        )
+        val cookie = headers.entries
+            .firstOrNull { it.key.equals("Cookie", ignoreCase = true) }
+            ?.value
+            .orEmpty()
+        val session = if (useCdn) {
+            Log.w(TAG, "p2pDownload: id=$id 跳过 Seed，改用 CDN 按原分片计划续传")
+            null
+        } else {
+            // ★ 不能在这里清失败计数：计数按「连续失败」跨 runTaskWithRetry 的重试累计，
+            //   否则每次准备成功都把计数清零，永远到不了切换 CDN 的阈值。
+            downloaderP2p.prepare(spec, cookie)
+        }
+        val onProgress: suspend (Long) -> Unit = { delta ->
+            speedLimiter.awaitAllow(delta)
+            val new = minOf(downloaded.addAndGet(delta), total)
+            val speed = speedRecorder.onBytes(new)
+            if (speed != null) {
+                val remain = if (speed > 0L) (total - new) * 1000 / speed else -1L
+                _stats.update {
+                    it + (id to DownloadStats(speed, remain, actualWorkers))
+                }
+            }
+            persistProgressIfDue(id, new, total, force = false, lastAt = lastPersistAt)
+            notifyProgress(id, task.fileName, new, total)
+        }
+        coroutineScope {
+            parts.mapIndexed { index, part ->
+                async(DownloadManager.chunkIoDispatcher) {
+                    val start = index.toLong() * chunkSize
+                    val end = minOf(start + chunkSize, total) - 1
+                    if (session != null) {
+                        downloaderP2p.downloadRange(
+                            spec = spec,
+                            session = session,
+                            start = start,
+                            endInclusive = end,
+                            partFile = part,
+                            onBytes = onProgress
+                        )
+                    } else {
+                        downloaderP2p.downloadCdnRange(
+                            spec = spec,
+                            cookie = cookie,
+                            start = start,
+                            endInclusive = end,
+                            partFile = part,
+                            onBytes = onProgress
+                        )
+                    }
+                }
+            }.awaitAll()
+        }
+        if (!isTaskActive()) return
+        parts.forEachIndexed { index, part ->
+            val start = index.toLong() * chunkSize
+            val end = minOf(start + chunkSize, total) - 1
+            val expected = end - start + 1
+            if (part.length() != expected) {
+                throw IllegalStateException(
+                    "分片 ${index + 1}/${chunkCount} 大小不符：期望 ${expected} 字节，实际 ${part.length()}"
+                )
+            }
+        }
+        persistProgressIfDue(id, total, total, force = true, lastAt = lastPersistAt)
+        finishDownload(id, chunkDir, parts, task.fileName, total)
+    }
+
+    /**
      * 分片流式合并 → **直接写入最终保存位置** → 完成后清空分片目录。
      *
      * ★ 旧实现先合并到私有缓存 `merged_$id` 再复制到公共目录，峰值占用 3 份
@@ -2610,7 +2886,15 @@ class DownloadManager(
         chunkDir: File,
         chunkFiles: List<File>,
         fileName: String,
-        total: Long
+        total: Long,
+        /**
+         * 是否用 [total] 做「合并后字节数」一致性校验。
+         *
+         * ★ 必须为 false 的场景：总大小**未知**的流式下载 —— 那里传进来的 total 是「落盘后的实际字节数」，
+         *   而合并写出的字节数必然等于它，`written != total` 恒不成立，等于把这道防损坏检查废掉。
+         *   分片下载 / 单流回退这类「服务器给过大小」的路径保持默认 true。
+         */
+        verifySize: Boolean = true
     ) {
         if (!isTaskActive()) return
         // 分片级校验：下载时记录的分片摘要（合并时逐片重算比对；流式/单流/HLS 路径没有记录，跳过校验）
@@ -2707,7 +2991,7 @@ class DownloadManager(
                         "SHA-256=${fullDigest.digest().toHexDigest()} 共 $written 字节"
                     )
                 }
-                if (total > 0 && written != total) {
+                if (verifySize && total > 0 && written != total) {
                     DownloadDebugLog.record(
                         id, "校验失败",
                         "期望 $total 字节，实际 $written 字节（拒绝保存损坏文件）"

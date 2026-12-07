@@ -7,6 +7,7 @@ import com.yunx.app.data.download.DownloadPlatform
 import com.yunx.app.data.network.BaiduApi
 import com.yunx.app.data.network.BaiduConstants
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 
 /**
  * 百度账号数据仓库：Room 持久化 + 网络验证（gettemplatevariable 拿昵称）。
