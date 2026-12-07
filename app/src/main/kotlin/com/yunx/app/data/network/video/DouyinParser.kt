@@ -229,11 +229,7 @@ object DouyinParser : VideoParser {
         /** 与 [images] 一一对应的**动图资源**（Live Photo 的短视频）；没有动图时是等长的空串 */
         val motions: List<String> = emptyList(),
         /** 详情接口里的文案原文（`desc`）；页面没给时为空，上层退回 [title] */
-        val text: String = "",
-        /** 作者的 uid（命名用 `(@ID)` 段）；页面没给时为空 */
-        val authorId: String = "",
-        /** 作品发布时间戳（秒）；页面没给时 0（命名里省略时间段） */
-        val timestampSeconds: Long = 0L
+        val text: String = ""
     )
 
     /**
@@ -281,14 +277,11 @@ object DouyinParser : VideoParser {
         return WebPayload(
             title = obj.optString("title").takeIf { it != "null" }.orEmpty(),
             author = obj.optString("author").takeIf { it != "null" }.orEmpty(),
-            authorId = obj.optString("uid").takeIf { it != "null" }.orEmpty(),
-            timestampSeconds = obj.optLong("createTime", 0L)
-                .let { if (it > 10_000_000_000L) it / 1000L else it },
             images = images,
             video = video,
             cover = obj.optString("cover").takeIf { it != "null" }.orEmpty(),
             motions = motions,
-            text = obj.optString("desc").takeIf { it != "null" }.orEmpty(),
+            text = obj.optString("desc").takeIf { it != "null" }.orEmpty()
             authorId = obj.optString("uid").takeIf { it.isNotBlank() && it != "null" && it != "0" }.orEmpty(),
             // 页面给的是秒（少数接口给毫秒）：>1e10 视为毫秒再除，避免命名里出现 1970 年
             timestampSeconds = obj.optLong("createTime", 0L)

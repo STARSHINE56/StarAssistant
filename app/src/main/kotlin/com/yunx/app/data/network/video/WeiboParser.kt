@@ -26,7 +26,7 @@ import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Locale
 import kotlinx.coroutines.withTimeoutOrNull
-import com.yunx.app.R
+import com.xingchen.assistant.R
 import com.yunx.app.util.AppStrings
 
 /**

@@ -109,7 +109,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
-import com.yunx.app.R
+import com.xingchen.assistant.R
 import com.yunx.app.data.db.DownloadTaskEntity
 import com.yunx.app.data.download.DownloadSaver
 import com.yunx.app.data.download.DownloadStats

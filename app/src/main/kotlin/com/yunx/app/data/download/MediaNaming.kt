@@ -129,6 +129,16 @@ object MediaNaming {
         )
     }
 
+    /**
+     * 按「完整字符」截断（`String.take(n)` 数的是 UTF-16 单元，可能把 emoji / 罕用汉字从中间切坏，
+     * 变成半个代理对 → 文件名里出现乱码方块）。这里按 codePoint 数。
+     */
+    private fun truncate(text: String, maxCodePoints: Int): String {
+        if (text.isEmpty()) return text
+        if (text.codePointCount(0, text.length) <= maxCodePoints) return text
+        return text.substring(0, text.offsetByCodePoints(0, maxCodePoints))
+    }
+
     /** 内容发布时间 → `yyyyMMdd-HHmm`（设备本地时区）；时间戳 <=0 视为未知，返回空串（不写假时间） */
     private fun formatPublishTime(seconds: Long): String {
         if (seconds <= 0L) return ""

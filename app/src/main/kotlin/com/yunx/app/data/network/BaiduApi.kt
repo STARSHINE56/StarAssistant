@@ -18,7 +18,7 @@
 
 package com.yunx.app.data.network
 
-import com.yunx.app.R
+import com.xingchen.assistant.R
 import com.yunx.app.data.network.model.FileThumbnail
 import com.yunx.app.data.network.model.QuotaInfo
 import com.yunx.app.data.network.model.ShareFile
