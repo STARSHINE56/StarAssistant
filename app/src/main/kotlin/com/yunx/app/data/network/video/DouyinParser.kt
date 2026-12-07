@@ -281,7 +281,7 @@ object DouyinParser : VideoParser {
             video = video,
             cover = obj.optString("cover").takeIf { it != "null" }.orEmpty(),
             motions = motions,
-            text = obj.optString("desc").takeIf { it != "null" }.orEmpty()
+            text = obj.optString("desc").takeIf { it != "null" }.orEmpty(),
             authorId = obj.optString("uid").takeIf { it.isNotBlank() && it != "null" && it != "0" }.orEmpty(),
             // 页面给的是秒（少数接口给毫秒）：>1e10 视为毫秒再除，避免命名里出现 1970 年
             timestampSeconds = obj.optLong("createTime", 0L)
