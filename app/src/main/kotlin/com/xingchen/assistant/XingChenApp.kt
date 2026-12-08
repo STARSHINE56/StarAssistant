@@ -14,6 +14,8 @@ class XingChenApp : Application() {
         com.yunx.app.data.network.Pan123DeviceId.install(this)
         com.yunx.app.data.announcement.AnnouncementApi.install(this)
         com.yunx.app.util.DiagnosticLog.install(this)
+        // 非 Composable 处取字符串资源的全局入口（下载引擎/百度 P2P 等错误消息用）
+        com.yunx.app.util.AppStrings.install(this)
         // 下载调试：读开关（默认关）。必须在任何下载开始之前装配，否则开关打开后先建的任务收不到事件
         com.yunx.app.data.download.DownloadDebugLog.install(this)
         // 链接唤起（深链接）：把用户设置刷到清单里那些 activity-alias 的启停状态。

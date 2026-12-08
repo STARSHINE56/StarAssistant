@@ -214,7 +214,13 @@ class BaiduCloudViewModel(
 
     // ---------- 单文件操作 ----------
 
-    /** 百度下载直链的请求头（locatedownload 需 Cookie + netdisk UA） */
+    /**
+     * 百度下载直链的请求头（locatedownload 需 Cookie + netdisk UA）。
+     *
+     * ★ 这里保持 UA_NETDISK：UA_P2SP 只用于 P2P 控制面/数据面（Seed/TPDATA）与 locatedownload
+     *   签名，CDN 分片下载沿用旧 UA 才能保证所有 appall/d2 域名都能取到数据。
+     *   P2P 快照任务由内置下载器接管，它自己会带 UA_P2SP，与本请求头无关。
+     */
     private fun downloadHeaders(cookie: String): Map<String, String> = mapOf(
         "Cookie" to cookie,
         "User-Agent" to BaiduConstants.UA_NETDISK
@@ -302,27 +308,28 @@ class BaiduCloudViewModel(
     private var pendingDownload: PendingDownload? = null
 
     /** 下载文件：取直链 → 弹出下载确认弹窗（对齐解析页行为，确认后入队） */
-    fun downloadFile() {
-        val file = actionFile ?: return
+    fun downloadFile(file: ShareFile? = actionFile) {
+        val target = file ?: return
         viewModelScope.launch {
             isOperating = true
             try {
-                val url = api.locateDownload(file.fidToken, cookie())
+                val ck = cookie()
+                val url = api.locateDownload(target.fidToken, ck)
                 val link = DownloadLink(
-                    fid = file.fidToken,
-                    filename = file.fname,
+                    fid = target.fidToken,
+                    filename = target.fname,
                     downloadUrl = url,
-                    size = file.fsize
+                    size = target.fsize
                 )
                 pendingDownload = PendingDownload(
                     url = url,
-                    fileName = file.fname,
-                    size = file.fsize,
+                    fileName = target.fname,
+                    size = target.fsize,
                     headers = mapOf(
                         "Cookie" to cookie(),
                         "User-Agent" to BaiduConstants.UA_NETDISK
                     ),
-                    sourceFileId = file.fidToken,
+                    sourceFileId = target.fidToken,
                     sourceType = com.yunx.app.data.download.DownloadSourceType.CLOUD
                 )
                 downloadLink = link // 弹下载确认弹窗（长按直链可复制）

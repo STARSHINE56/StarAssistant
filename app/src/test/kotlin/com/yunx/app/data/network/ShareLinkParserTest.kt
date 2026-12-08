@@ -77,7 +77,7 @@ class ShareLinkParserTest {
         assertEquals(SharePlatform.GUANGYA, guangya.platform)
         assertEquals("Share123", guangya.shareId)
 
-        // 蓝奏云域名族 lanzou*/lan[zs]o[ux]：子域、文件分享(i...)、文件夹分享(b...)与提取码
+        // 蓝奏云域名族 lanzou 系列 / lan[zs]o[ux]：子域、文件分享(i...)、文件夹分享(b...)与提取码
         val lanzouSub = ShareLinkParser.parse("https://wwx.lanzoui.com/iAbc123")!!
         assertEquals(SharePlatform.LANZOU, lanzouSub.platform)
         assertEquals("iAbc123", lanzouSub.shareId)

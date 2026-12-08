@@ -2000,7 +2000,10 @@ class DownloadManager(
                         speedRecorder.onBytes(new)?.let { speed ->
                             currentSpeed.set(speed)
                             // 线程数学习：留本次运行的峰值（瞬时值抖动大，只有峰值能代表该并发档位的上限）
-                            taskPeakSpeed.merge(id, speed) { old, newSpeed -> maxOf(old, newSpeed) }
+                            // ConcurrentHashMap#merge 需要 API 24，而 minSdk=23：改成同步块内的读改写
+                            synchronized(taskPeakSpeed) {
+                                taskPeakSpeed[id] = maxOf(taskPeakSpeed[id] ?: 0L, speed)
+                            }
                             val remain = if (speed > 0) (total - new).coerceAtLeast(0) * 1000 / speed else -1L
                             // copy 而不是重建：多源时的 sourceCount/sourceNote 不能被每次速度更新冲掉
                             _stats.update { current ->

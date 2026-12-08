@@ -20,6 +20,7 @@ package com.yunx.app.data.repository
 
 import com.yunx.app.data.download.MediaNaming
 import com.yunx.app.data.network.HttpClients
+import com.yunx.app.data.prefs.SettingsRepository
 import com.yunx.app.data.network.video.DetectedVideoLink
 import com.yunx.app.data.network.video.VideoHttp
 import com.yunx.app.data.network.video.VideoLinkParser
@@ -29,7 +30,6 @@ import com.yunx.app.data.network.video.VideoParseResult
 import com.yunx.app.data.network.video.VideoParserGateway
 import com.yunx.app.data.network.video.VideoParsers
 import com.yunx.app.data.network.video.VideoPlatform
-import com.yunx.app.data.prefs.SettingsRepository
 import okhttp3.OkHttpClient
 
 /**
