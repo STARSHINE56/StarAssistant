@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vm_video_platform_wechat_mp">WeChat 記事</string>
+    <string name="er_wechat_sph_unsupported">WeChat の制限により、共有リンクから動画を取得できません</string>
+    <string name="er_wechat_no_media">この記事にダウンロード可能な画像・動画がありません</string>
+    <string name="er_wechat_direct_image_title">WeChat 画像直リンク</string>
+    <string name="er_wechat_direct_video_title">WeChat 動画直リンク</string>
+</resources>

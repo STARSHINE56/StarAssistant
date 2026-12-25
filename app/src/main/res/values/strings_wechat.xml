@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 微信：公众号文章与媒体直链解析 -->
+    <string name="vm_video_platform_wechat_mp">微信公众号</string>
+    <string name="er_wechat_sph_unsupported">由于微信限制，无法使用视频分享链接获取内容</string>
+    <string name="er_wechat_no_media">该文章没有可下载的图片或视频</string>
+    <string name="er_wechat_direct_image_title">微信图片直链</string>
+    <string name="er_wechat_direct_video_title">微信视频直链</string>
+</resources>
