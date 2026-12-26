@@ -157,6 +157,18 @@ class SettingsRepository(context: Context) {
         }
 
     /**
+     * 批量下载是否新建文件夹（默认开启＝原有行为）。
+     *
+     * 开启时多文件下载按作品标题建子文件夹（详细命名开启时用 平台_作者(@ID)_时间），
+     * 关闭后直接平铺到默认下载目录。
+     */
+    var batchDownloadFolderEnabled: Boolean
+        get() = prefs.getBoolean("batch_download_folder_enabled", true)
+        set(value) {
+            prefs.edit().putBoolean("batch_download_folder_enabled", value).apply()
+        }
+
+    /**
      * 冷启动自动检查更新（默认开启）。
      *
      * 关掉后启动时不再请求更新信息（省一次后台请求，也照顾不想被打扰的场景）；
