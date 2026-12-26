@@ -207,6 +207,11 @@ object WeiboParser : VideoParser {
         //   把它与静图合成为一张「动态照片」，见 `VideoMedia.motionUrl`。
         val pics = data.optJSONArray("pics")
         if (pics != null) {
+            val picObjects = (0 until pics.length()).mapNotNull { pics.optJSONObject(it) }
+            // ★ 并行探测：9 图并发，总耗时≈最慢的那一张。
+            val picks = coroutineScope {
+                picObjects.map { pic -> async { pic to resolveBestPic(pic, mediaHeaders) } }.awaitAll()
+            }
             var imageIndex = 0
             for ((pic, pick) in picks) {
                 if (pick.url.isBlank()) continue

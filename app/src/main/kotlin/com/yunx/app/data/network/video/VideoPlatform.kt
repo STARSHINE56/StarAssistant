@@ -18,8 +18,6 @@
 
 package com.yunx.app.data.network.video
 
-import com.xingchen.assistant.R
-
 /**
  * 视频解析支持的平台。
  *
@@ -120,7 +118,7 @@ enum class VideoPlatform(
      * 纯解析平台，**不需要登录**：公众号正文/图床对匿名开放，视频号签名直链也不需要 Cookie。
      * 视频号分享链接（`weixin.qq.com/sph/...`）归到本平台，但只做「如实报错」，见 `WechatMpParser`。
      */
-    WECHAT_MP(R.string.vm_video_platform_wechat_mp);
+    WECHAT_MP("微信公众号");
 
     /** 是否需要登录态：有网页登录页，或没有网页登录页但支持手动填 Cookie */
     val needsLogin: Boolean get() = loginUrl.isNotBlank() || manualCookieOnly
