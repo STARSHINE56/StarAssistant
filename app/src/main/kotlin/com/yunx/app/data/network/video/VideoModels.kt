@@ -84,7 +84,14 @@ data class VideoParseResult(
     val timestampSeconds: Long = 0L,
     /** 作品原始网页地址 */
     val url: String = "",
-    val medias: List<VideoMedia> = emptyList()
+    val medias: List<VideoMedia> = emptyList(),
+    /**
+     * 非致命提示：解析成功、但部分内容降级了（如小红书去水印原图不可用、已回退到平台地址）。
+     *
+     * 空串 = 一切正常。界面据此**弹一次**提示即可，不要去改 [medias] 里已有的地址 ——
+     * 降级与否在解析阶段就已定好，这里只是把原因告诉用户。
+     */
+    val notice: String = ""
 ) {
     val videoCount: Int get() = medias.count { it.kind == VideoMediaKind.VIDEO }
     val imageCount: Int get() = medias.count { it.kind == VideoMediaKind.IMAGE }
