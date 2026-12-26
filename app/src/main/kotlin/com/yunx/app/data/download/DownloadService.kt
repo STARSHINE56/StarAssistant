@@ -86,7 +86,7 @@ class DownloadService : Service() {
         }
         val hasSpeed = showSpeed && speed.isNotBlank()
         builder
-            .setSmallIcon(R.drawable.icon)
+            .setSmallIcon(R.drawable.ic_stat_download)
             .setContentTitle(title)
             // 完整通知显示下载速度；合并/抽音轨阶段单独提示（都要跑几秒到几十秒）；简化模式仅提示下载中
             .setContentText(
@@ -190,12 +190,18 @@ class DownloadService : Service() {
          *
          * 实况通知（流体云）点开的场景就是「看下载进度」，落在解析页还得多点一次底部导航；
          * 所以带上 `MainActivity.EXTRA_OPEN_TAB = download`，由 MainActivity → MainScreen 切页。
-         * `FLAG_ACTIVITY_SINGLE_TOP` 让应用已在前台时走 onNewIntent（而不是再起一个 Activity 实例）。
+         * 从 Service 上下文启动 Activity 必须带 `NEW_TASK`（否则部分 ROM 如 HyperOS 会静默丢弃点击，
+         * issue #310）；`CLEAR_TOP | SINGLE_TOP` 让应用已在前台时复用 MainActivity 并走 onNewIntent
+         * 切到下载 Tab，而不是再起一个 Activity 实例。
          */
         private fun openDownloadTabIntent(context: Context): PendingIntent {
             val intent = Intent(context, MainActivity::class.java)
                 .putExtra(MainActivity.EXTRA_OPEN_TAB, MainActivity.TAB_DOWNLOAD)
-                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+                )
             return PendingIntent.getActivity(
                 context,
                 0,
@@ -302,7 +308,7 @@ class DownloadService : Service() {
                 Notification.Builder(context)
             }
             builder
-                .setSmallIcon(R.drawable.icon)
+                .setSmallIcon(R.drawable.ic_stat_download)
                 .setContentTitle(title)
                 .setContentText(text)
                 // 实时更新必须是标准样式之一：结果通知用 BigTextStyle
@@ -363,12 +369,7 @@ class DownloadService : Service() {
                 )
             }
 
-            val contentIntent = PendingIntent.getActivity(
-                context,
-                fileName.hashCode(),
-                Intent(context, MainActivity::class.java),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
+            val contentIntent = openDownloadTabIntent(context)
             val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 Notification.Builder(context, CHANNEL_ID)
             } else {
@@ -377,7 +378,7 @@ class DownloadService : Service() {
             }
 
             val notification = builder
-                .setSmallIcon(R.drawable.icon)
+                .setSmallIcon(R.drawable.ic_stat_download)
                 .setContentTitle("下载完成")
                 .setContentText(fileName)
                 .setContentIntent(contentIntent)
