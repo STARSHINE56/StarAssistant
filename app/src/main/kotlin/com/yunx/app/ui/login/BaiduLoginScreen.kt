@@ -124,6 +124,21 @@ fun BaiduLoginScreen(
         }
     }
 
+    // 自动登录检测：BDUSS + Pan 域 STOKEN 连续稳定出现并通过接口校验后自动保存；右上角「保存」保留作手动兜底
+    rememberWebLoginAutoDetect(
+        sampleCredential = { readBaiduCookies() },
+        isPlausible = { BaiduConstants.isValidCookie(it) },
+        validateAndSave = { viewModel.saveBaiduAccount(it) },
+        isPaused = { isSaving || isSavingManual || showCookieDialog || isLoading },
+        onInFlightChange = { isSaving = it },
+        onAutoSaved = {
+            // 校验通过后再持久化 WebView Cookie；此时登录跳转已稳定，不会把中间态写盘
+            CookieManager.getInstance().flush()
+            onSaved()
+        },
+        requiredStableSamples = 2
+    )
+
     DisposableEffect(Unit) {
         onDispose { webView.destroy() }
     }
@@ -158,16 +173,14 @@ fun BaiduLoginScreen(
                         onClick = {
                             scope.launch {
                                 isSaving = true
-                                val cookie = CookieManager.getInstance()
-                                    .getCookie(BaiduConstants.COOKIE_DOMAIN)
-                                    .orEmpty()
+                                val cookie = readBaiduCookies(flush = true)
                                 val saved = viewModel.saveBaiduAccount(cookie)
                                 isSaving = false
                                 if (saved) {
                                     SnackbarController.show("登录成功")
                                     onSaved()
                                 } else {
-                                    SnackbarController.show("未检测到登录态，请先完成登录")
+                                    SnackbarController.show("Cookie 无效或登录态不完整，请确认包含 BDUSS= 与 STOKEN=")
                                 }
                             }
                         },
@@ -346,4 +359,18 @@ fun BaiduLoginScreen(
             }
         )
     }
+}
+
+/**
+ * 读取百度登录 Cookie。
+ *
+ * 不能只读 `https://pan.baidu.com` 的单次结果就落库：登录跳转期间 WebView 会分步写入
+ * BDUSS 与 Pan 域 STOKEN，且中间态会出现裸 `undefined`。这里交给
+ * [BaiduConstants.extractCookies] 合并 Pan 域与根域、清洗无效项；
+ * 调用方再通过稳定采样与 `gettemplatevariable` 校验决定是否保存。
+ */
+private fun readBaiduCookies(flush: Boolean = false): String {
+    val manager = CookieManager.getInstance()
+    if (flush) manager.flush()
+    return BaiduConstants.extractCookies { manager.getCookie(it) }
 }

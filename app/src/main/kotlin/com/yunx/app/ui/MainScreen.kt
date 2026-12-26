@@ -308,7 +308,9 @@ fun MainScreen(
     val api = remember { QuarkApi() }
     val ucApi = remember { UCApi() }
     val xunleiApi = remember { XunleiApi() }
-    val baiduApi = remember { BaiduApi() }
+    val baiduApi = remember {
+        BaiduApi(downloadModeProvider = { settings.baiduDownloadMode })
+    }
     val appContext = context.applicationContext
     val c139Api = remember(appContext) {
         C139Api(deviceInfoProvider = { C139DeviceInfo.from(appContext) })
@@ -443,7 +445,15 @@ fun MainScreen(
 
             com.yunx.app.data.download.DownloadPlatform.BAIDU -> {
                 val account = baiduRepository.getAccount() ?: return@refresher null
-                val url = baiduApi.locateDownload(task.sourceFileId, account.cookie)
+                val url = baiduApi.locateDownload(
+                    path = task.sourceFileId,
+                    fsId = task.sourceFileId,
+                    cookie = account.cookie,
+                    fileSize = task.totalSize,
+                    // 云盘任务只持久化了 fidToken（完整路径），没有单独保存 fs_id；
+                    // 把路径当 fs_id 去查 P2P 的 fgid 必然失败，这里明确走 CDN 刷新。
+                    forceCdn = true
+                )
                 com.yunx.app.data.download.CloudDownloadSource(
                     url = url,
                     fileName = task.fileName,

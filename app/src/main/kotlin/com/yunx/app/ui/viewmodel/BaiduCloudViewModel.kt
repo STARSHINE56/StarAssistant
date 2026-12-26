@@ -16,6 +16,7 @@ import com.yunx.app.data.download.DownloadManager
 import com.yunx.app.data.download.DownloadPlatform
 import com.yunx.app.data.network.BaiduApi
 import com.yunx.app.data.network.BaiduConstants
+import com.yunx.app.data.network.BaiduP2pSpec
 import com.yunx.app.data.network.model.ShareExpire
 import com.yunx.app.data.network.model.DownloadLink
 import com.yunx.app.data.network.model.ShareFile
@@ -269,7 +270,12 @@ class BaiduCloudViewModel(
                     if (downloadCancelRequested) return@forEachIndexed
                     folderProgress = "正在加入下载 ${index + 1}/${tasks.size}"
                     runCatching {
-                        val link = api.locateDownload(file.fidToken, cookie)
+                        val link = api.locateDownload(
+                            path = file.fidToken,
+                            fsId = file.fid,
+                            cookie = cookie,
+                            fileSize = file.fsize
+                        )
                         downloadManager.enqueue(
                             url = link,
                             fileName = relPath, // 相对路径：Download/文件夹A/子目录/文件.mp4
@@ -314,7 +320,7 @@ class BaiduCloudViewModel(
             isOperating = true
             try {
                 val ck = cookie()
-                val url = api.locateDownload(target.fidToken, ck)
+                val url = api.locateDownload(target.fidToken, target.fid, ck)
                 val link = DownloadLink(
                     fid = target.fidToken,
                     filename = target.fname,
@@ -327,7 +333,12 @@ class BaiduCloudViewModel(
                     size = target.fsize,
                     headers = mapOf(
                         "Cookie" to cookie(),
-                        "User-Agent" to BaiduConstants.UA_NETDISK
+                        // P2P 快照由内置下载器接管（自带 UA_P2SP），CDN 直链沿用旧 UA。
+                        "User-Agent" to if (BaiduP2pSpec.isP2p(url)) {
+                            BaiduConstants.UA_P2SP
+                        } else {
+                            BaiduConstants.UA_NETDISK
+                        }
                     ),
                     sourceFileId = target.fidToken,
                     sourceType = com.yunx.app.data.download.DownloadSourceType.CLOUD
@@ -352,7 +363,13 @@ class BaiduCloudViewModel(
             isOperating = true
             try {
                 val ck = cookie()
-                val url = api.locateDownload(file.fidToken, ck)
+                val url = api.locateDownload(
+                    path = file.fidToken,
+                    fsId = file.fid,
+                    cookie = ck,
+                    fileSize = file.fsize,
+                    forceCdn = true
+                )
                 // 先清 actionFile 再开预览：否则关掉预览时文件操作弹窗会重新弹出来
                 actionFile = null
                 CloudPreview.open(file, url, downloadHeaders(ck))
@@ -542,7 +559,12 @@ class BaiduCloudViewModel(
                     if (downloadCancelRequested) return@forEachIndexed
                     folderProgress = "正在加入下载 ${index + 1}/${tasks.size}"
                     runCatching {
-                        val link = api.locateDownload(file.fidToken, cookie)
+                        val link = api.locateDownload(
+                            path = file.fidToken,
+                            fsId = file.fid,
+                            cookie = cookie,
+                            fileSize = file.fsize
+                        )
                         downloadManager.enqueue(
                             url = link,
                             fileName = if (relPath.contains('/')) relPath else file.fname,

@@ -249,6 +249,9 @@ fun SettingsScreen(
     var batchFolder by remember {
         mutableStateOf(settingsRepo.batchDownloadFolderEnabled)
     }
+    var baiduP2pEnabled by remember {
+        mutableStateOf(settingsRepo.baiduDownloadMode == SettingsRepository.BAIDU_DOWNLOAD_MODE_P2P)
+    }
     var autoCheckUpdateOn by remember {
         mutableStateOf(settingsRepo.autoCheckUpdate)
     }
@@ -534,6 +537,33 @@ fun SettingsScreen(
             trailing = {
                 Switch(
                     checked = wifiOnly,
+                    onCheckedChange = null
+                )
+            }
+        )
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        SettingsItem(
+            icon = Icons.Outlined.Layers,
+            title = "百度网盘 P2P 下载（只下载、不上传）",
+            description = if (baiduP2pEnabled) {
+                "P2P（只下载、不上传）· ${settingsRepo.baiduP2pWorkers} 线程 · " +
+                    "持续 ${settingsRepo.baiduP2pSlowSeconds} 秒低于 ${settingsRepo.baiduP2pSlowKbps} KiB/s 时切换节点"
+            } else {
+                "CDN / HTTP 直链（默认，兼容性最好）· 打开开关切换到 P2P"
+            },
+            onClick = {
+                baiduP2pEnabled = !baiduP2pEnabled
+                settingsRepo.baiduDownloadMode = if (baiduP2pEnabled) {
+                    SettingsRepository.BAIDU_DOWNLOAD_MODE_P2P
+                } else {
+                    SettingsRepository.BAIDU_DOWNLOAD_MODE_CDN
+                }
+            },
+            trailing = {
+                Switch(
+                    checked = baiduP2pEnabled,
                     onCheckedChange = null
                 )
             }
