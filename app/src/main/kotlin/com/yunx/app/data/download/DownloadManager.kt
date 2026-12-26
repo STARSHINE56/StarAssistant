@@ -1140,6 +1140,13 @@ class DownloadManager(
     /** 引擎任务暂停：异步转发给引擎，状态由同步循环回写 */
     private fun pauseEngineTask(id: Long, engineId: String) {
         scope.launch {
+            // 已完成/已失败的任务不能被「暂停」覆盖（与 pause() 同一原因，见 issue #245）
+            val t = dao.get(id) ?: return@launch
+            if (t.status == DownloadTaskEntity.STATUS_COMPLETED ||
+                t.status == DownloadTaskEntity.STATUS_FAILED
+            ) {
+                return@launch
+            }
             try {
                 withContext(Dispatchers.IO) { GopeedEngine.pauseTask(engineId) }
                 dao.updateStatus(id, DownloadTaskEntity.STATUS_PAUSED)
