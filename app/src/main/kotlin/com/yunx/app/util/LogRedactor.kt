@@ -27,7 +27,9 @@ object LogRedactor {
 
     private val jsonSecret = Regex("""(?i)(["'](?:cookie|authorization|access[_-]?token|refresh[_-]?token|captcha[_-]?token|app[_-]?token|token|password|passwd|pwd|device[_-]?sign|bduss|stoken|__puus|__pus|rmkey|signature|sign|secret[_-]?key)["']\s*:\s*)"(?:\\.|[^"\\])*"""")
     private val authorizationScheme = Regex("""(?i)\b(authorization)(\s*[=:]\s*)((?:bearer|basic|token)\s+[^\s,;|]+)""")
-    private val authHeader = Regex("""(?i)\b(cookie|authorization)(\s*[=:]\s*)(?!<redacted>)(.*?)(?=\s+\w*token\s*=|\s+password\s*=|[|\r\n]|$)""")
+    // `\s*` 也要放进负向前瞻：否则分隔符会回溯吐出空格，绕过 `(?!<redacted>)`，
+    // 再把已打码的整段（含后续字段）一起吞掉。
+    private val authHeader = Regex("""(?i)\b(cookie|authorization)(\s*[=:]\s*)(?!\s*<redacted>)(.*?)(?=\s+\w*token\s*=|\s+password\s*=|[|\r\n]|$)""")
     private val quotedSecretAssignment = Regex("""(?i)\b(cookie|authorization|access[_-]?token|refresh[_-]?token|captcha[_-]?token|app[_-]?token|token|password|passwd|pwd|device[_-]?sign|bduss|stoken|__puus|__pus|rmkey|signature|sign|secret[_-]?key)\b(\s*[=:]\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')""")
     fun line(value: String): String {
         val quoted = quotedSecretAssignment.replace(value) { it.groupValues[1] + it.groupValues[2] + "<redacted>" }
