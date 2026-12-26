@@ -246,6 +246,9 @@ fun SettingsScreen(
     var detailedNaming by remember {
         mutableStateOf(settingsRepo.mediaNamingDetailed)
     }
+    var batchFolder by remember {
+        mutableStateOf(settingsRepo.batchDownloadFolderEnabled)
+    }
     var autoCheckUpdateOn by remember {
         mutableStateOf(settingsRepo.autoCheckUpdate)
     }
@@ -563,6 +566,28 @@ fun SettingsScreen(
             trailing = {
                 Switch(
                     checked = keepLocked,
+                    onCheckedChange = null
+                )
+            }
+        )
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        SettingsItem(
+            icon = Icons.Outlined.Layers,
+            title = "批量下载新建文件夹",
+            description = if (batchFolder) {
+                "多文件按作品标题新建文件夹，下载页归为一个文件夹组"
+            } else {
+                "多文件直接保存到默认下载目录，不新建文件夹"
+            },
+            onClick = {
+                batchFolder = !batchFolder
+                settingsRepo.batchDownloadFolderEnabled = batchFolder
+            },
+            trailing = {
+                Switch(
+                    checked = batchFolder,
                     onCheckedChange = null
                 )
             }
