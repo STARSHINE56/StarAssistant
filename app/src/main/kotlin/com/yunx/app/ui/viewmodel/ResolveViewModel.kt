@@ -19,6 +19,7 @@ import com.yunx.app.data.download.DownloadPlatform
 import com.yunx.app.data.download.DownloadSource
 import com.yunx.app.data.network.BaiduApi
 import com.yunx.app.data.network.BaiduConstants
+import com.yunx.app.data.network.BaiduP2pSpec
 import com.yunx.app.data.network.C139Api
 import com.yunx.app.data.network.C139DeviceInfo
 import com.yunx.app.data.network.C139Constants
@@ -2194,7 +2195,12 @@ class ResolveViewModel(
             SharePlatform.BAIDU -> mapOf(
                 "Cookie" to credential,
                 // CDN 分片下载沿用旧的 UA_NETDISK（所有 appall/d2 域名都接受）；
-                "User-Agent" to BaiduConstants.UA_NETDISK
+                // UA_P2SP 只用于 P2P 控制面/数据面，P2P 快照由内置下载器自己带 UA。
+                "User-Agent" to if (BaiduP2pSpec.isP2p(link.downloadUrl)) {
+                    BaiduConstants.UA_P2SP
+                } else {
+                    BaiduConstants.UA_NETDISK
+                }
             )
             SharePlatform.C139 -> mapOf("User-Agent" to C139Constants.PC_UA)
             // 115：CDN 同时校验登录 Cookie 与取链响应下发的 900 秒 CDN Cookie，
