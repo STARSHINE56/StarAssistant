@@ -1052,8 +1052,8 @@ class LanzouApi(
     }
 
     private fun jsVar(html: String, name: String): String? =
-        Regex("""(?:(?:var|let|const)\s+)?$name\s*=\s*['"]([^'"]*)['"]""").find(html)?.groupValues?.get(1)
-
+        Regex("""(?:(?:var|let|const)\s+)?(?<![A-Za-z0-9_$])$name\s*=\s*['"]([^'"]*)['"]""")
+            .findAll(html).map { it.groupValues[1] }.lastOrNull { it.isNotEmpty() }
     /** 读取未加引号的 JS 变量值（如 `var kdns = 0`）。 */
     private fun jsVarRaw(html: String, name: String): String? =
         Regex("""(?:var|let|const)\s+$name\s*=\s*([^;,\n\r]+)""").find(html)?.groupValues?.get(1)
