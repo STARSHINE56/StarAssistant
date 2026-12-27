@@ -44,6 +44,7 @@ import androidx.core.os.ConfigurationCompat
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yunx.app.data.db.DownloadTaskEntity
+import com.yunx.app.data.download.DownloadSaver
 import com.yunx.app.ui.rememberGlobalSnackbarHostState
 import com.yunx.app.ui.viewmodel.DownloadViewModel
 import java.text.SimpleDateFormat
@@ -116,8 +117,16 @@ fun DownloadHistoryScreen(viewModel: DownloadViewModel, onBack: () -> Unit) {
                                 modifier = Modifier.padding(top = 4.dp)
                             )
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                TextButton(onClick = { openSavedFile(context, task.savePath) },
-                                    enabled = task.savePath.isNotBlank()) {
+                                TextButton(
+                                    onClick = {
+                                        openSavedFile(
+                                            context,
+                                            DownloadSaver.primaryPath(task.savePath),
+                                            task.fileName
+                                        )
+                                    },
+                                    enabled = task.savePath.isNotBlank()
+                                ) {
                                     Icon(Icons.Outlined.OpenInNew, contentDescription = null)
                                     Spacer(Modifier.width(4.dp))
                                     Text("打开")

@@ -12,20 +12,24 @@ internal object LauncherIconSwitcher {
         require(variant in 0..1)
         val pm = context.packageManager
         val main = ComponentName(context, MainActivity::class.java)
+val defaultAlias = ComponentName(context.packageName, "${context.packageName}.MainActivityIconDefault")
         val alias = ComponentName(context.packageName, "${context.packageName}.MainActivityIcon2")
         @Suppress("DEPRECATION")
         fun check(component: ComponentName) = pm.getActivityInfo(component, PackageManager.MATCH_DISABLED_COMPONENTS)
         check(main)
+check(defaultAlias)
         check(alias)
-        val target = if (variant == 1) alias else main
-        val previous = if (variant == 1) main else alias
+val target = if (variant == 1) alias else defaultAlias
+val previous = if (variant == 1) defaultAlias else alias
         if (Build.VERSION.SDK_INT >= 33) {
             pm.setComponentEnabledSettings(listOf(
+PackageManager.ComponentEnabledSetting(main, PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP),
                 PackageManager.ComponentEnabledSetting(target, PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP),
                 PackageManager.ComponentEnabledSetting(previous, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
             ))
         } else {
             val oldTarget = pm.getComponentEnabledSetting(target)
+pm.setComponentEnabledSetting(main, PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
             pm.setComponentEnabledSetting(target, PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
             try {
                 pm.setComponentEnabledSetting(previous, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)

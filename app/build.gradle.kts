@@ -13,7 +13,7 @@ android {
 
     defaultConfig {
         applicationId = "com.xingchen.assistant"
-        minSdk = 23
+        minSdk = 24
         targetSdk = 34
 
         versionCode = providers.gradleProperty("VERSION_CODE")

@@ -95,7 +95,9 @@ import com.yunx.app.ui.screens.AnnouncementPopupDialog
 import com.yunx.app.ui.screens.AnnouncementScreen
 import com.yunx.app.ui.screens.AnnouncementUnreadBadge
 import com.yunx.app.ui.screens.DownloadEngineScreen
+import com.yunx.app.ui.screens.HistoryScreen
 import com.yunx.app.ui.viewmodel.AnnouncementViewModel
+import com.yunx.app.ui.viewmodel.HistoryViewModel
 import com.yunx.app.data.repository.AccountDirectory
 import com.yunx.app.ui.viewmodel.MultiAccountViewModel
 import com.yunx.app.data.download.DownloadPlatform
@@ -111,6 +113,7 @@ import com.yunx.app.ui.viewmodel.Pan115CloudViewModel
 import com.yunx.app.data.network.GitHubLinkType
 import com.yunx.app.data.db.AppDatabase
 import com.yunx.app.data.db.DownloadTaskEntity
+import com.yunx.app.data.db.HistoryEntity
 import com.yunx.app.data.download.DownloadManager
 import com.yunx.app.data.download.DownloadManagerHolder
 import com.yunx.app.data.backup.AuthBackupManager
@@ -240,6 +243,10 @@ fun MainScreen(
     var showAbout by rememberSaveable { mutableStateOf(false) }
     var showTheme by rememberSaveable { mutableStateOf(false) }
     var showBookmarks by rememberSaveable { mutableStateOf(false) }
+    var showHistory by rememberSaveable { mutableStateOf(false) }
+    // 从解析历史重新打开时，把保存的链接 / 提取码交给解析页自动发起解析
+    var pendingHistoryLink by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingHistoryPwd by rememberSaveable { mutableStateOf<String?>(null) }
     var showDownloadHistory by rememberSaveable { mutableStateOf(false) }
     var showGopeed by rememberSaveable { mutableStateOf(false) }
     var showAnnouncements by rememberSaveable { mutableStateOf(false) }
@@ -301,7 +308,9 @@ fun MainScreen(
     val api = remember { QuarkApi() }
     val ucApi = remember { UCApi() }
     val xunleiApi = remember { XunleiApi() }
-    val baiduApi = remember { BaiduApi() }
+    val baiduApi = remember {
+        BaiduApi(downloadModeProvider = { settings.baiduDownloadMode })
+    }
     val appContext = context.applicationContext
     val c139Api = remember(appContext) {
         C139Api(deviceInfoProvider = { C139DeviceInfo.from(appContext) })
@@ -436,7 +445,15 @@ fun MainScreen(
 
             com.yunx.app.data.download.DownloadPlatform.BAIDU -> {
                 val account = baiduRepository.getAccount() ?: return@refresher null
-                val url = baiduApi.locateDownload(task.sourceFileId, account.cookie)
+                val url = baiduApi.locateDownload(
+                    path = task.sourceFileId,
+                    fsId = task.sourceFileId,
+                    cookie = account.cookie,
+                    fileSize = task.totalSize,
+                    // 云盘任务只持久化了 fidToken（完整路径），没有单独保存 fs_id；
+                    // 把路径当 fs_id 去查 P2P 的 fgid 必然失败，这里明确走 CDN 刷新。
+                    forceCdn = true
+                )
                 com.yunx.app.data.download.CloudDownloadSource(
                     url = url,
                     fileName = task.fileName,
@@ -777,8 +794,14 @@ fun MainScreen(
             multiAccountDownloadProvider = { settings.multiAccountDownload },
             // 用 multiSourceActive()：C2 依赖 C1，关掉 C1 后这里自动为 false
             multiSourceDownloadProvider = { settings.multiSourceActive() },
+            // 详细文件命名：「全部下载」的文件夹名（开=平台_作者(@ID)_时间；关=作品标题）
+            detailedNamingProvider = { settings.mediaNamingDetailed },
+            // 批量下载是否新建文件夹（默认开=原有行为；关=平铺到默认目录）
+            batchFolderProvider = { settings.batchDownloadFolderEnabled },
             // 视频解析仓库（抖音/小红书/快手/微博/AcFun/B站/Pixiv）
-            videoParseRepository = videoParseRepository
+            videoParseRepository = videoParseRepository,
+            // 解析历史（统一的解析记录表，视频 / 网盘 / GitHub）
+            historyDao = db.historyDao()
         )
     )
     val downloadViewModel: DownloadViewModel = viewModel(
@@ -786,6 +809,9 @@ fun MainScreen(
     )
     val bookmarkViewModel: BookmarkViewModel = viewModel(
         factory = BookmarkViewModel.Factory(db.bookmarkDao())
+    )
+    val historyViewModel: HistoryViewModel = viewModel(
+        factory = HistoryViewModel.Factory(db.historyDao())
     )
     val quarkAccount by viewModel.quarkAccount.collectAsState()
     val ucAccount by ucViewModel.ucAccount.collectAsState()
@@ -1055,6 +1081,12 @@ fun MainScreen(
                                 contentDescription = "收藏网盘链接"
                             )
                         }
+                        IconButton(onClick = { showHistory = true }) {
+                            Icon(
+                                Icons.Outlined.History,
+                                contentDescription = "解析历史"
+                            )
+                        }
                     }
 
                     MainTab.Download -> {
@@ -1117,8 +1149,17 @@ fun MainScreen(
                         pan123CloudViewModel, pan115CloudViewModel, guangyaCloudViewModel,
                         bookmarkViewModel = bookmarkViewModel, onOpenBookmarks = { showBookmarks = true },
                         // 深链接 / 分享进来的链接：解析页填进输入框并自动发起解析
-                        incomingLink = incomingLink,
-                        onIncomingLinkConsumed = onIncomingLinkConsumed
+                        // 从解析历史点「重新解析」时优先使用历史里保存的链接与提取码
+                        incomingLink = pendingHistoryLink ?: incomingLink,
+                        incomingPwd = pendingHistoryPwd,
+                        onIncomingLinkConsumed = {
+                            if (pendingHistoryLink != null) {
+                                pendingHistoryLink = null
+                                pendingHistoryPwd = null
+                            } else {
+                                onIncomingLinkConsumed()
+                            }
+                        }
                     )
                     MainTab.Drive -> DriveScreen(
                         scrollBehavior = scrollBehavior,
@@ -1385,6 +1426,26 @@ fun MainScreen(
         modifier = Modifier.fillMaxSize()
     ) {
         DownloadHistoryScreen(viewModel = downloadViewModel, onBack = { showDownloadHistory = false })
+    }
+
+    // 解析历史（视频 / 网盘 / GitHub 解析记录）：叠加覆盖层
+    AnimatedVisibility(
+        visible = showHistory,
+        enter = fadeIn(tween(220)) + scaleIn(tween(220), initialScale = 0.96f),
+        exit = fadeOut(tween(160)) + scaleOut(tween(160), targetScale = 0.96f),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        HistoryScreen(
+            viewModel = historyViewModel,
+            bookmarkViewModel = bookmarkViewModel,
+            onBack = { showHistory = false },
+            onResolve = { item: HistoryEntity ->
+                pendingHistoryLink = item.link
+                pendingHistoryPwd = item.pwd
+                showHistory = false
+                currentTab = MainTab.Resolve
+            }
+        )
     }
     }
 

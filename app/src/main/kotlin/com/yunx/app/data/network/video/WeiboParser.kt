@@ -207,10 +207,13 @@ object WeiboParser : VideoParser {
         //   把它与静图合成为一张「动态照片」，见 `VideoMedia.motionUrl`。
         val pics = data.optJSONArray("pics")
         if (pics != null) {
+            val picObjects = (0 until pics.length()).mapNotNull { pics.optJSONObject(it) }
+            // ★ 并行探测：9 图并发，总耗时≈最慢的那一张。
+            val picks = coroutineScope {
+                picObjects.map { pic -> async { pic to resolveBestPic(pic, mediaHeaders) } }.awaitAll()
+            }
             var imageIndex = 0
-            for (i in 0 until pics.length()) {
-                val pic = pics.optJSONObject(i) ?: continue
-                val pick = resolveBestPic(pic, mediaHeaders)
+            for ((pic, pick) in picks) {
                 if (pick.url.isBlank()) continue
                 val motionUrl = pic.str("videoSrc")
                 imageIndex += 1
@@ -273,9 +276,14 @@ object WeiboParser : VideoParser {
      *   `large` 只是「大图」，客户端点「下载原图」拿到的那一档往往比它大 ——
      *   这就是「解析出来的图比微博客户端下载的分辨率低」的原因。
      *
-     * 做法：把 JSON 里给的地址（largest / large / url）都收进来，再把每个地址的规格段
-     * 改写成 `orj1080` / `mw2000` / `large`，得到候选集，并行 HEAD 比 `Content-Length`，
-     * 取最大的一档；全部探测失败则退回 JSON 原始地址（宁可给大图，也不给空）。
+     * 做法：把 JSON 给的地址（largest / large / url）当作基准，把规格段分别改写成
+     * `orj1080` / `mw2000` / `large`，**并行 HEAD 比 Content-Length 取最大的一档**。
+     *
+     * ★ 为什么不能「第一个成功就用」（2026-11 的教训）：图床对**不存在的规格**可能返回
+     *   `200 + 一张 HTML 错误页`，先到先得会把这张 HTML 当成"原图"存下来 —— 用户看到的就是
+     *   「下载的不是原图」。所以必须比体积，并且排除 `Content-Type` 不是图片类型的响应。
+     * ★ 速度靠并发 + 2.5s 超时保证：3 个候选同时探，正常几十毫秒；
+     *   每张图之间也并发（见上方 `pics` 的 `map { async { ... } }`），9 图总耗时≈单张。
      */
     private suspend fun resolveBestPic(pic: JSONObject, headers: Map<String, String>): PicPick {
         val direct = listOfNotNull(
@@ -286,21 +294,22 @@ object WeiboParser : VideoParser {
         if (direct.isEmpty()) return PicPick("", -1L)
 
         val candidates = LinkedHashSet<String>()
-        for (u in direct) {
-            candidates += u
-            candidates += rewriteSize(u, "orj1080")
-            candidates += rewriteSize(u, "mw2000")
-            candidates += rewriteSize(u, "large")
+        // 与第一版一致：把 JSON 里给的每个地址都当基准改写（同一 pid 改写后字符串相同，
+        // LinkedHashSet 会自动去重，实际候选通常只有 3~4 个），不会漏掉高清规格。
+        for (baseUrl in direct) {
+            for (spec in listOf("orj1080", "mw2000", "large")) {
+                val rewritten = rewriteSize(baseUrl, spec)
+                if (rewritten != baseUrl) candidates += rewritten
+            }
+            candidates += baseUrl
         }
 
         val probed = coroutineScope {
-            candidates.map { u -> async { u to sizeOf(u, headers) } }.awaitAll()
+            candidates.map { url -> async { url to sizeOf(url, headers) } }.awaitAll()
         }
-        val fallback = direct.first()
-        val fallbackSize = probed.firstOrNull { it.first == fallback }?.second ?: -1L
+        // 只在「探测成功（>0）且确实是图片」的候选里挑体积最大的；全失败则退回 JSON 原始地址
         val best = probed.filter { it.second > 0 }.maxByOrNull { it.second }
-            ?: return PicPick(fallback, fallbackSize)
-        return PicPick(best.first, best.second)
+        return if (best != null) PicPick(best.first, best.second) else PicPick(direct.first(), -1L)
     }
 
     /**
@@ -308,27 +317,47 @@ object WeiboParser : VideoParser {
      * 解析不出「host + 规格 + 文件名」三段结构时原样返回（不做任何猜测）。
      */
     private fun rewriteSize(url: String, size: String): String {
-        val m = Regex("""^(https?://[^/]+)/[^/]+/(.+)$""").find(url) ?: return url
-        return "${m.groupValues[1]}/$size/${m.groupValues[2]}"
+        // 常见形态：https://wx1.sinaimg.cn/<规格>/<pid>.jpg
+        Regex("""^(https?://[^/]+)/[^/]+/(.+)$""").find(url)?.let {
+            return "${it.groupValues[1]}/$size/${it.groupValues[2]}"
+        }
+        // 少数图片没有规格段（https://wx1.sinaimg.cn/<pid>.jpg）：在文件名前插入规格，
+        // 命中就是更清晰的版本，不命中（404）会被 sizeOf 判成 -1，自动退回原地址
+        Regex("""^(https?://[^/]+)/([^/?]+\.[A-Za-z0-9]+)(\?.*)?$""").find(url)?.let {
+            return "${it.groupValues[1]}/$size/${it.groupValues[2]}${it.groupValues[3]}"
+        }
+        return url
     }
 
-    /** HEAD 取字节数；不支持 HEAD / 网络异常 / 非 2xx 一律 -1（不参与「谁更大」的比较） */
+    /**
+     * HEAD 取字节数。以下情况一律返回 -1（不参与「谁更大」的比较）：
+     * 非 2xx、**`Content-Type` 不是图片类型**（图床对不存在的规格会返回 200+HTML 错误页）、
+     * 拿不到 `Content-Length`、超过 2.5 秒、网络异常。
+     */
     private suspend fun sizeOf(url: String, headers: Map<String, String>): Long = try {
-        val r = VideoHttp.request(url, method = "HEAD", headers = headers)
-        if (r.status !in 200..299) {
-            -1L
-        } else {
-            r.headers.entries
-                .firstOrNull { it.key.equals("content-length", ignoreCase = true) }
-                ?.value?.trim()?.toLongOrNull() ?: -1L
-        }
+        withTimeoutOrNull(2_500L) {
+            val r = VideoHttp.request(url, method = "HEAD", headers = headers)
+            if (r.status !in 200..299) {
+                -1L
+            } else {
+                val contentType = r.headers.entries
+                    .firstOrNull { it.key.equals("content-type", ignoreCase = true) }
+                    ?.value?.lowercase()
+                // ★ 关键：200 但返回 HTML/JSON 的一律不算图片 —— 否则会选中"假原图"
+                if (contentType != null && !contentType.startsWith("image/")) {
+                    -1L
+                } else {
+                    r.headers.entries
+                        .firstOrNull { it.key.equals("content-length", ignoreCase = true) }
+                        ?.value?.trim()?.toLongOrNull() ?: -1L
+                }
+            }
+        } ?: -1L
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
     } catch (e: Exception) {
         -1L
     }
-
-    /** 微博正文里的 `&lt;br /&gt;` 换成换行，再去掉其余 HTML 标签（参考实现 text_content 原样移植） */
 
     private fun cleanStatusText(raw: String): String =
         raw.replace("<br />", "\n").replace(Regex("<[^>]*>"), "")

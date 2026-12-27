@@ -12,19 +12,11 @@ import org.junit.Test
  * 旧版只是「因为 rank1 的 d2-ant 恰好是 encrypt=1 加密通道」才顺带跳过它，
  * 现在显式按主机名排除，即使百度将来把限速通道改成明文也不会选错。
  *
- * 这里复刻 BaiduApi.isSpeedLimitedHost 的判定逻辑（原有实现是 private）。
+ * 直接覆盖生产实现 [isSpeedLimitedHost]。
  */
 class BaiduSpeedLimitedHostTest {
 
-    private val hosts = listOf("d2-ant.baidu.com", "ant.baidu.com")
-    private val patterns = listOf(Regex("""^[a-z0-9-]*-ant[0-9]*\.baidu\.com$"""))
-
-    private fun limited(url: String): Boolean {
-        val host = runCatching { java.net.URI(url).host?.lowercase() }.getOrNull() ?: return false
-        if (host.isEmpty()) return false
-        return hosts.any { host == it || host.endsWith(".$it") } ||
-            patterns.any { it.containsMatchIn(host) }
-    }
+    private fun limited(url: String): Boolean = isSpeedLimitedHost(url)
 
     @Test
     fun rejectsSpeedLimitedHosts() {

@@ -41,10 +41,6 @@
             android:exported="true"
             android:launchMode="singleTask"
             android:theme="@style/Theme.ComposeEmptyActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
         </activity>
 
         <!-- ============================ 深链接（按平台注册，可在设置里逐个关掉） ============================
@@ -364,7 +360,16 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
-
+<activity-alias
+android:name=".MainActivityIconDefault"
+android:enabled="true"
+android:exported="true"
+android:targetActivity=".MainActivity">
+<intent-filter>
+<action android:name="android.intent.action.MAIN" />
+<category android:name="android.intent.category.LAUNCHER" />
+</intent-filter>
+</activity-alias>
         <!-- 崩溃界面：独立进程运行，避免主线程崩溃后无法展示 UI -->
         <activity
             android:name="com.yunx.app.crash.CrashActivity"

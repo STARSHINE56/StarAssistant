@@ -65,7 +65,7 @@ data class VideoMedia(
 /**
  * 一次解析的结果：**一个作品**（视频/图文/图集）。
  *
- * 不落库（不做历史记录），只在解析页内存里存活，所以字段可以随意增删，不需要 Room 迁移。
+ * 完整解析结果不落库；独立解析历史表只保存用于再次解析的链接与轻量标题/作者摘要，直链及请求头仍仅在内存中存活。
  */
 data class VideoParseResult(
     val platform: VideoPlatform,
@@ -84,10 +84,18 @@ data class VideoParseResult(
     val timestampSeconds: Long = 0L,
     /** 作品原始网页地址 */
     val url: String = "",
-    val medias: List<VideoMedia> = emptyList()
+    val medias: List<VideoMedia> = emptyList(),
+    /**
+     * 非致命提示：解析成功、但部分内容降级了（如小红书去水印原图不可用、已回退到平台地址）。
+     *
+     * 空串 = 一切正常。界面据此**弹一次**提示即可，不要去改 [medias] 里已有的地址 ——
+     * 降级与否在解析阶段就已定好，这里只是把原因告诉用户。
+     */
+    val notice: String = ""
 ) {
     val videoCount: Int get() = medias.count { it.kind == VideoMediaKind.VIDEO }
     val imageCount: Int get() = medias.count { it.kind == VideoMediaKind.IMAGE }
+    val audioCount: Int get() = medias.count { it.kind == VideoMediaKind.AUDIO }
 }
 
 /** 解析失败的原因分类 —— 决定给用户看什么话，而不是把 HTTP 状态码甩出去 */
