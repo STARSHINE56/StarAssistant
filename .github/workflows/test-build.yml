@@ -199,7 +199,7 @@ jobs:
 
           lines += [
               "",
-              "## 怎么反馈给 ChatGPT",
+              "## 如何反馈测试报告",
               "",
               "把本次 Actions 产物里的 **XingChen-Test-Report.zip** 上传到对话即可。",
               "我可以直接读取 REPORT.md、report.json、测试日志和 APK 构建结果，判断哪些功能已确认正常、哪些需要继续修。",

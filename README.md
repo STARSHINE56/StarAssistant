@@ -6,7 +6,7 @@
 
 **粘贴分享链接，直接高速下载 —— 基于 YunX 的 Android 网盘 / 视频解析下载应用**
 
-识别夸克 / UC / 迅雷 / 百度 / 139 / 123 / 115 / 光鸭 / 蓝奏云 / 蓝奏云优享版的分享链接并自动匹配提取码；也能解析抖音 / 小红书 / 快手 / 微博 / AcFun / 哔哩哔哩 / Pixiv 的视频与图集。Range 分片并发 + 断点续传，图片 / 视频 / 音频可在线预览。
+识别夸克 / UC / 迅雷 / 百度 / 139 / 123 / 115 / 光鸭 / 蓝奏云 / 蓝奏云优享版的分享链接并自动匹配提取码；也能解析抖音 / 小红书 / 快手 / 微博 / AcFun / 哔哩哔哩 / Pixiv / 微信公众号的视频与图集。Range 分片并发 + 断点续传，图片 / 视频 / 音频可在线预览。
 
 [![Release](https://img.shields.io/github/v/release/STARSHINE56/StarAssistant?style=flat-square&label=release&color=4C8BF5)](https://github.com/STARSHINE56/StarAssistant/releases/latest)
 [![Stars](https://img.shields.io/github/stars/STARSHINE56/StarAssistant?style=flat-square&logo=github&color=4C8BF5)](https://github.com/STARSHINE56/StarAssistant/stargazers)
@@ -35,13 +35,13 @@
 - **上传与整理** —— 夸克个人盘上传（大文件可续传）、列表 / 缩略图切换、账号拖动排序、详细文件命名
 - **认证备份** —— 口令派生密钥 AES-GCM 加密，可导出文件或备份到 WebDAV
 - **通知栏与控制中心** —— 前台下载通知；「快捷解析」磁贴读剪贴板，解析完直接入队
-- **其它** —— GitHub 仓库浏览与下载、链接唤起与分享菜单、应用内更新、崩溃日志导出
+- **其它** —— GitHub 仓库浏览与多镜像自动测速下载、链接唤起与分享菜单、应用内更新、崩溃日志导出
 
 ## 支持平台
 
 **网盘**：夸克 · UC · 迅雷 · 百度 · 139（和彩云）· 123 · 115 · 光鸭 · 蓝奏云 · 蓝奏云优享版
 
-**视频 / 图集**：抖音 · 小红书（需登录）· 快手 · 微博 · AcFun · 哔哩哔哩（登录后高清）· Pixiv（需粘贴 Cookie）
+**视频 / 图集**：抖音 · 小红书（需登录）· 快手 · 微博 · AcFun · 哔哩哔哩（登录后高清）· Pixiv（需粘贴 Cookie）· 微信公众号
 
 > 百度网盘取链可能触发账号风控，建议优先使用其它网盘。
 
@@ -54,7 +54,7 @@
 
 ## 构建
 
-环境要求：JDK 17、Android SDK 36（minSdk 23 / targetSdk 34）。
+环境要求：JDK 17、Android SDK 36（minSdk 24 / targetSdk 34）。
 
 ```bash
 git clone https://github.com/STARSHINE56/StarAssistant.git

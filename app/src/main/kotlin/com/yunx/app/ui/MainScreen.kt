@@ -28,10 +28,15 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Text
@@ -788,7 +793,7 @@ fun MainScreen(
             lanzouRepository, lanzouResolveRepository,
             downloadManager,
             db.bookmarkDao(), githubApi,
-            mirrorPrefixProvider = { settings.githubMirrorPrefix ?: UpdateChecker.MIRROR_PREFIX },
+            mirrorPrefixProvider = { UpdateChecker.activeMirrorPrefix(settings.githubMirrorPrefix) },
             noSaveDownloadProvider = { settings.quarkNoSaveDownload },
             // 多账号下载 / 单文件多源分片（两个实验性开关）：实时读设置，改完立即生效
             multiAccountDownloadProvider = { settings.multiAccountDownload },
@@ -1530,7 +1535,7 @@ fun MainScreen(
                     val apk = release.assets.firstOrNull { it.name.endsWith(".apk", true) }
                     if (apk != null) {
                         scope.launch {
-                            downloadManager.enqueue(url = UpdateChecker.mirrorUrl(apk.downloadUrl, settings.githubMirrorPrefix ?: UpdateChecker.MIRROR_PREFIX), fileName = apk.name)
+                            downloadManager.enqueue(url = UpdateChecker.mirrorUrl(apk.downloadUrl, UpdateChecker.activeMirrorPrefix(settings.githubMirrorPrefix)), fileName = apk.name)
                             currentTab = MainTab.Download
                         }
                         SnackbarController.show("已通过镜像站加入下载，完成后点击「打开」即可安装")
@@ -1559,45 +1564,90 @@ private fun MainBottomBar(
     currentTab: MainTab,
     onTabSelected: (MainTab) -> Unit
 ) {
-    NavigationBar {
-        MainTab.values().forEach { tab ->
-            NavigationBarItem(
-                selected = currentTab == tab,
-                onClick = { onTabSelected(tab) },
-                icon = {
-                    Icon(
-                        imageVector = if (currentTab == tab) tab.selectedIcon else tab.unselectedIcon,
-                        contentDescription = tab.title
+    Column(modifier = Modifier.fillMaxWidth()) {
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+        )
+        NavigationBar(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.96f),
+            tonalElevation = 0.dp
+        ) {
+            MainTab.values().forEach { tab ->
+                val selected = currentTab == tab
+                NavigationBarItem(
+                    selected = selected,
+                    onClick = { onTabSelected(tab) },
+                    icon = {
+                        Icon(
+                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                            contentDescription = tab.title
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = tab.title,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                        )
+                    },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                        indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                },
-                label = { Text(tab.title) }
-            )
+                )
+            }
         }
     }
 }
 
 /**
- * 侧边导航栏（横屏）：同 4 个主 Tab，未选中项只显示图标，节省横向空间。
+ * 侧边导航栏（横屏）：同 4 个主 Tab，带精致右侧分割线与统一配色。
  */
 @Composable
 private fun MainNavigationRail(
     currentTab: MainTab,
     onTabSelected: (MainTab) -> Unit
 ) {
-    NavigationRail {
-        MainTab.values().forEach { tab ->
-            NavigationRailItem(
-                selected = currentTab == tab,
-                onClick = { onTabSelected(tab) },
-                icon = {
-                    Icon(
-                        imageVector = if (currentTab == tab) tab.selectedIcon else tab.unselectedIcon,
-                        contentDescription = tab.title
+    Row {
+        NavigationRail(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        ) {
+            MainTab.values().forEach { tab ->
+                val selected = currentTab == tab
+                NavigationRailItem(
+                    selected = selected,
+                    onClick = { onTabSelected(tab) },
+                    icon = {
+                        Icon(
+                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                            contentDescription = tab.title
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = tab.title,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                        )
+                    },
+                    alwaysShowLabel = selected,
+                    colors = NavigationRailItemDefaults.colors(
+                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                        indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                },
-                label = { Text(tab.title) },
-                alwaysShowLabel = currentTab == tab
-            )
+                )
+            }
         }
+        VerticalDivider(
+            thickness = 0.5.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+        )
     }
 }

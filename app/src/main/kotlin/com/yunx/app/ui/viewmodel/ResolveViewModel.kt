@@ -178,7 +178,7 @@ class ResolveViewModel(
     /** GitHub 解析器实例（null 表示未启用 GitHub 平台） */
     private val githubApi: GitHubApi? = null,
     /** GitHub 下载镜像前缀提供者（由上层从 SettingsRepository 注入用户配置） */
-    private val mirrorPrefixProvider: () -> String = { UpdateChecker.MIRROR_PREFIX },
+    private val mirrorPrefixProvider: () -> String = { UpdateChecker.activeMirrorPrefix() },
     /**
      * 取链方式提供者（由上层从 SettingsRepository 注入）：
      * true = 夸克免转存（直接换直链，不写入网盘，默认）；false = 先转存到临时目录再取链。
@@ -2561,7 +2561,7 @@ class ResolveViewModel(
         private val downloadManager: DownloadManager,
         private val bookmarkDao: BookmarkDao,
         private val githubApi: GitHubApi? = null,
-        private val mirrorPrefixProvider: () -> String = { UpdateChecker.MIRROR_PREFIX },
+        private val mirrorPrefixProvider: () -> String = { UpdateChecker.activeMirrorPrefix() },
         private val noSaveDownloadProvider: () -> Boolean = { true },
         private val multiAccountDownloadProvider: () -> Boolean = { false },
         private val multiSourceDownloadProvider: () -> Boolean = { false },
@@ -2708,7 +2708,7 @@ class ResolveViewModel(
                     downloadManager = downloadManager,
                     bookmarkDao = db.bookmarkDao(),
                     githubApi = githubApi,
-                    mirrorPrefixProvider = { settings.githubMirrorPrefix ?: UpdateChecker.MIRROR_PREFIX },
+                    mirrorPrefixProvider = { UpdateChecker.activeMirrorPrefix(settings.githubMirrorPrefix) },
                     noSaveDownloadProvider = { settings.quarkNoSaveDownload },
                     multiAccountDownloadProvider = { settings.multiAccountDownload },
                     multiSourceDownloadProvider = { settings.multiSourceActive() },
