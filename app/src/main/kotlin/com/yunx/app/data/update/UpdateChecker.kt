@@ -53,14 +53,18 @@ object UpdateChecker {
     /** 更新检测日志标签：失败原因一律 E 级打印，方便直接看 logcat 定位（断网 / 限流 / 无 Release） */
     private const val TAG = "YunX-Update"
 
-    /** GitHub 下载加速镜像站前缀（国内直连 GitHub 慢/失败时的兜底下载通道） */
-    const val MIRROR_PREFIX = "https://cdn.gh-proxy.org/"
+    /** 默认 GitHub 下载加速镜像站前缀（保留常量向后兼容，实际优选由 GitHubMirrorManager 接管） */
+    const val MIRROR_PREFIX = GitHubMirrorManager.DEFAULT_MIRROR_PREFIX
 
-    /** 把 GitHub release 直链转成镜像站直链：<prefix><原直链>；默认使用内置镜像前缀 */
-    fun mirrorUrl(url: String, prefix: String = MIRROR_PREFIX): String {
+    /** 获取当前生效的 GitHub 镜像前缀：优先用户自定义，否则取自动测速最优节点 */
+    fun activeMirrorPrefix(customPrefix: String? = null): String =
+        GitHubMirrorManager.currentPrefix(customPrefix)
+
+    /** 把 GitHub release 直链转成镜像站直链：<prefix><原直链>；未指定时默认使用当前测速最优镜像 */
+    fun mirrorUrl(url: String, prefix: String = activeMirrorPrefix()): String {
         val clean = url.trim()
-        val normalizedPrefix = prefix.trim()
-        if (clean.isBlank() || normalizedPrefix.isBlank() || clean.startsWith(normalizedPrefix)) return clean
+        val normalizedPrefix = GitHubMirrorManager.normalizePrefix(prefix) ?: return clean
+        if (clean.isBlank() || clean.startsWith(normalizedPrefix, ignoreCase = true)) return clean
         return normalizedPrefix + clean
     }
 

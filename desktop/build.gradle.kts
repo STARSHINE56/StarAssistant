@@ -42,7 +42,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(org.jetbrains.compose.desktop.application.dsl.TargetFormat.Msi)
             packageName = "XingChenAssistant"
-            packageVersion = "1.2.1"
+            packageVersion = "1.2.6"
             // jpackage 在 Windows 上按 ASCII 读 --description，中文会直接让它抛 Input length = 1
             description = "XingChen Assistant Desktop - magnet metadata preview and multi-thread download"
             vendor = "STARSHINE56"

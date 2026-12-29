@@ -75,9 +75,10 @@ object RemoteImageLoader {
             if (ext == "svg") return@withContext null
             // 镜像前缀仅对 GitHub 域生效；外链图（图床 / imgur 等）直接直连，避免无谓的失败镜像请求
             val useMirror = !mirrorPrefix.isNullOrBlank() && isGitHubDomain(link)
-            val candidates = buildList {
-                if (useMirror) add(UpdateChecker.mirrorUrl(link, mirrorPrefix!!))
-                add(link)
+            val candidates = if (useMirror) {
+                com.yunx.app.data.update.GitHubMirrorManager.candidateUrls(link, mirrorPrefix)
+            } else {
+                listOf(link)
             }
             val client = HttpClients.downloadClient()
             for (candidate in candidates) {
