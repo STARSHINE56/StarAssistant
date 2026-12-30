@@ -41,7 +41,7 @@
 
 **网盘**：夸克 · UC · 迅雷 · 百度 · 139（和彩云）· 123 · 115 · 光鸭 · 蓝奏云 · 蓝奏云优享版
 
-**视频 / 图集**：抖音 · 小红书（需登录）· 快手 · 微博 · AcFun · 哔哩哔哩（登录后高清）· Pixiv（需粘贴 Cookie）· 微信公众号
+**视频 / 图集**：抖音 · 小红书（需登录）· 快手 · 微博 · AcFun · 哔哩哔哩（登录后高清）· Pixiv（需粘贴 Cookie）· 微信公众号 · X (Twitter) · Instagram
 
 > 百度网盘取链可能触发账号风控，建议优先使用其它网盘。
 
@@ -63,9 +63,9 @@ git clone https://github.com/STARSHINE56/StarAssistant.git
 
 APK 输出：`app/build/outputs/apk/debug/app-debug.apk`。正式版由 GitHub Actions 用独立密钥签名并发布到 Releases。
 
-## 桌面版
+## 桌面版（已停更）
 
-Windows 桌面版单独发布在 `desktop-v*` 的 Release 里：`XingChen-Assistant-desktop-win-x64.zip`，免安装，解压双击即用。目前提供磁力种子预览与直链多线程下载，解析分享链接要等后续版本。
+> Windows 桌面版自 `v1.2.7` 起已**停止更新与维护**，历史打包产物仍保留在 `desktop-v*` Release 中。后续全部新功能、界面升级与问题修复均聚焦 Android 端。
 
 安卓版发布在 `vX.Y.Z` 的 Release 里并带 **Latest** 标记；桌面版不会占用 Latest，应用内更新也只认 `vX.Y.Z` 的 APK。
 

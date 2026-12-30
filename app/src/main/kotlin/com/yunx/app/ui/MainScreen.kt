@@ -18,6 +18,22 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.ui.graphics.Color
+import com.yunx.app.data.db.DownloadTaskEntity
+import com.yunx.app.ui.components.ClipboardLinkDetector
+import com.yunx.app.ui.components.ClipboardSmartCapsule
+import com.yunx.app.ui.components.DetectedClipboardLink
+import com.yunx.app.ui.components.FloatingDownloadCapsule
+import com.yunx.app.ui.screens.PanSearchSheet
+import com.yunx.app.ui.theme.LiquidGlassVariant
+import com.yunx.app.ui.theme.ProvideAccessibilityVisual
+import com.yunx.app.ui.theme.ScrollEdgeFade
+import com.yunx.app.ui.theme.VisualAccessibilityState
+import com.yunx.app.ui.theme.liquidGlassSurface
 import androidx.compose.material.icons.outlined.Bookmarks
 import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.SwapVert
@@ -1080,6 +1096,12 @@ fun MainScreen(
                 // 顶部栏只展示与当前页面直接相关的入口，避免解析页按钮过多。
                 when (currentTab) {
                     MainTab.Resolve -> {
+                        IconButton(onClick = { showPanSearch = true }) {
+                            Icon(
+                                Icons.Outlined.Search,
+                                contentDescription = "聚合网盘搜索"
+                            )
+                        }
                         IconButton(onClick = { showBookmarks = true }) {
                             Icon(
                                 Icons.Outlined.Bookmarks,
@@ -1333,10 +1355,57 @@ fun MainScreen(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = { topBarContent() },
             bottomBar = {
-                MainBottomBar(
-                    currentTab = currentTab,
-                    onTabSelected = { currentTab = it }
-                )
+                ProvideAccessibilityVisual(
+                    reduceTransparency = VisualAccessibilityState.reduceTransparency,
+                    reduceMotion = VisualAccessibilityState.reduceMotion
+                ) {
+                    val activeTasks = remember(allDownloadTasks) {
+                        allDownloadTasks.filter {
+                            it.status == DownloadTaskEntity.STATUS_DOWNLOADING ||
+                                it.status == DownloadTaskEntity.STATUS_PENDING
+                        }
+                    }
+                    val totalSpeed = remember(activeTasks, allDownloadStats) {
+                        activeTasks.sumOf { allDownloadStats[it.id]?.speed ?: 0L }
+                    }
+                    val overallProgress = remember(activeTasks) {
+                        val known = activeTasks.filter { it.totalSize > 0L }
+                        if (known.isEmpty()) null
+                        else {
+                            val dl = known.sumOf { it.downloadedSize }.toFloat()
+                            val tot = known.sumOf { it.totalSize }.toFloat()
+                            if (tot > 0f) (dl / tot).coerceIn(0f, 1f) else null
+                        }
+                    }
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        ClipboardSmartCapsule(
+                            detected = detectedClipLink,
+                            onResolve = { item ->
+                                dismissedClipText = item.rawText
+                                detectedClipLink = null
+                                currentTab = MainTab.Resolve
+                                resolveViewModel.startResolve(item.rawText, null)
+                            },
+                            onDismiss = {
+                                dismissedClipText = detectedClipLink?.rawText.orEmpty()
+                                detectedClipLink = null
+                            }
+                        )
+                        if (currentTab != MainTab.Download) {
+                            FloatingDownloadCapsule(
+                                activeCount = activeTasks.size,
+                                totalSpeedBytesPerSec = totalSpeed,
+                                overallProgress = overallProgress,
+                                primaryFileName = activeTasks.firstOrNull()?.fileName.orEmpty(),
+                                onOpenDownloads = { currentTab = MainTab.Download }
+                            )
+                        }
+                        MainBottomBar(
+                            currentTab = currentTab,
+                            onTabSelected = { currentTab = it }
+                        )
+                    }
+                }
             }
         ) { innerPadding ->
             Box(
@@ -1553,6 +1622,16 @@ fun MainScreen(
                 }
             )
         }
+        MobileDataDialogHost()
+        if (showPanSearch) {
+            PanSearchSheet(
+                onDismiss = { showPanSearch = false },
+                onSelectAndResolve = { text ->
+                    currentTab = MainTab.Resolve
+                    resolveViewModel.startResolve(text, null)
+                }
+            )
+        }
     }
 }
 
@@ -1565,12 +1644,17 @@ private fun MainBottomBar(
     onTabSelected: (MainTab) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
-        HorizontalDivider(
-            thickness = 0.5.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
-        )
+        ScrollEdgeFade(height = 10.dp)
         NavigationBar(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.96f),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp)
+                .liquidGlassSurface(
+                    shape = RoundedCornerShape(26.dp),
+                    variant = LiquidGlassVariant.Regular,
+                    elevation = 10.dp
+                ),
+            containerColor = Color.Transparent,
             tonalElevation = 0.dp
         ) {
             MainTab.values().forEach { tab ->

@@ -1,5 +1,7 @@
 package com.yunx.app.ui.viewmodel
 
+import com.yunx.app.data.network.CustomParserEngine
+import com.yunx.app.data.download.MagnetLink
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -1333,6 +1335,51 @@ class ResolveViewModel(
             startGitHubResolve(github)
             return
         }
+        val trimmedLink = link.trim()
+        if (MagnetLink.isEd2k(trimmedLink)) {
+            viewModelScope.launch {
+                runCatching {
+                    downloadManager.enqueue(
+                        url = trimmedLink,
+                        fileName = MagnetLink.ed2kDisplayName(trimmedLink),
+                        size = MagnetLink.ed2kSize(trimmedLink).takeIf { it > 0L } ?: -1L
+                    )
+                    downloadStarted = true
+                    uiState = ResolveUiState.Idle
+                }.onFailure { e ->
+                    if (e !is kotlinx.coroutines.CancellationException) {
+                        uiState = ResolveUiState.Error(e.message ?: "电驴任务入队失败")
+                    }
+                }
+            }
+            return
+        }
+        if (MagnetLink.isMagnet(trimmedLink)) {
+            viewModelScope.launch {
+                runCatching {
+                    val trackers = SettingsRepository(downloadManager.appContext).btTrackers
+                        .lineSequence().map { it.trim() }.filter { it.isNotBlank() }.toList()
+                    val enriched = MagnetLink.appendTrackers(trimmedLink, trackers)
+                    downloadManager.enqueue(
+                        url = enriched,
+                        fileName = MagnetLink.displayName(enriched),
+                        size = MagnetLink.parse(enriched)?.exactLength?.takeIf { it > 0L } ?: -1L
+                    )
+                    downloadStarted = true
+                    uiState = ResolveUiState.Idle
+                }.onFailure { e ->
+                    if (e !is kotlinx.coroutines.CancellationException) {
+                        uiState = ResolveUiState.Error(e.message ?: "磁力任务入队失败")
+                    }
+                }
+            }
+            return
+        }
+        val detectedVideo = VideoLinkParser.parse(trimmedLink)
+        if (detectedVideo != null && videoParseRepository != null) {
+            startVideoResolve(trimmedLink, pwd)
+            return
+        }
         viewModelScope.launch {
             uiState = ResolveUiState.Loading
             // 口令兜底（既不是分享链接、也不是 GitHub 链接）：
@@ -1372,6 +1419,31 @@ class ResolveViewModel(
             }
             val parsed = ShareLinkParser.parse(effectiveLink)
             if (parsed == null) {
+                val settings = SettingsRepository(downloadManager.appContext)
+                val customRules = CustomParserEngine.parseRules(settings.customParserRulesJson)
+                val extMatch = CustomParserEngine.match(effectiveLink, customRules)
+                if (extMatch != null) {
+                    val extResult = CustomParserEngine.resolve(extMatch, settings.customParserEndpoint)
+                    extResult.onSuccess { resolved ->
+                        runCatching {
+                            downloadManager.enqueue(
+                                url = resolved.downloadUrl,
+                                fileName = resolved.fileName,
+                                headers = resolved.headers,
+                                size = resolved.size
+                            )
+                            downloadStarted = true
+                            uiState = ResolveUiState.Idle
+                        }.onFailure { e ->
+                            if (e !is kotlinx.coroutines.CancellationException) {
+                                uiState = ResolveUiState.Error(e.message ?: "扩展网盘下载入队失败")
+                            }
+                        }
+                    }.onFailure { e ->
+                        uiState = ResolveUiState.Error(e.message ?: "扩展网盘解析失败")
+                    }
+                    return@launch
+                }
                 // 口令服务给不出结果时，把最近一次服务的具体原因带出去，而不是只报“无法识别”。
                 uiState = ResolveUiState.Error(commandError ?: "无法识别分享链接")
                 return@launch

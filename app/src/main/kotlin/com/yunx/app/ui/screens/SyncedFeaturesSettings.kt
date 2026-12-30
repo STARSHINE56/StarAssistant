@@ -57,6 +57,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.MotionPhotosOff
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.SignalCellularAlt
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material3.RadioButton
+import com.yunx.app.data.network.DohDns
+import com.yunx.app.ui.theme.VisualAccessibilityState
 import com.yunx.app.data.network.HttpClients
 import com.yunx.app.data.prefs.SettingsRepository
 import com.yunx.app.data.update.GitHubMirrorManager
@@ -88,6 +99,18 @@ internal fun SyncedFeaturesSettings(onEngineClick: () -> Unit) {
     var proxyPort by remember { mutableStateOf(settings.proxyPort.toString()) }
     var noSave by remember { mutableStateOf(settings.quarkNoSaveDownload) }
     var diagnostic by remember { mutableStateOf(settings.diagnosticMode) }
+    var mobileDataConfirm by remember { mutableStateOf(settings.mobileDataConfirm) }
+    var dohMode by remember { mutableStateOf(settings.dohMode) }
+    var dohCustomUrl by remember { mutableStateOf(settings.dohCustomUrl) }
+    var showDohDialog by remember { mutableStateOf(false) }
+    var customParserEndpoint by remember { mutableStateOf(settings.customParserEndpoint) }
+    var customParserRules by remember { mutableStateOf(settings.customParserRulesJson) }
+    var showParserDialog by remember { mutableStateOf(false) }
+    var panSearchEndpoint by remember { mutableStateOf(settings.panSearchEndpoint) }
+    var showPanSearchDialog by remember { mutableStateOf(false) }
+    var btTrackers by remember { mutableStateOf(settings.btTrackers) }
+    var btDhtEnabled by remember { mutableStateOf(settings.btDhtEnabled) }
+    var showTrackerDialog by remember { mutableStateOf(false) }
 
     val activeMirror by GitHubMirrorManager.activeMirror.collectAsState()
     val probeResults by GitHubMirrorManager.probeResults.collectAsState()
@@ -170,6 +193,69 @@ internal fun SyncedFeaturesSettings(onEngineClick: () -> Unit) {
                     settings.diagnosticMode = it
                     DiagnosticLog.setEnabled(context, it)
                 }
+            )
+            InsetRowDivider()
+            SettingsNavRow(
+                icon = Icons.Outlined.Security,
+                title = "内置 DoH（加密 DNS）",
+                subtitle = DohDns.modeLabel(dohMode),
+                onClick = { showDohDialog = true }
+            )
+            InsetRowDivider()
+            SettingsNavRow(
+                icon = Icons.Outlined.Extension,
+                title = "扩展解析器（多网盘与自定义规则）",
+                subtitle = if (customParserEndpoint.isNotBlank()) "已配置 NFD 扩展服务" else "支持小飞机/城通/文叔叔/天翼/飞书及 JSON 规则",
+                onClick = { showParserDialog = true }
+            )
+            InsetRowDivider()
+            SettingsNavRow(
+                icon = Icons.Outlined.Search,
+                title = "聚合网盘搜索接口（PanSou）",
+                subtitle = if (panSearchEndpoint.isNotBlank()) panSearchEndpoint else "未配置（点击设置搜索 API 地址）",
+                onClick = { showPanSearchDialog = true }
+            )
+            InsetRowDivider()
+            SettingsNavRow(
+                icon = Icons.Outlined.Hub,
+                title = "BT Tracker 与 P2P 设置",
+                subtitle = "已配置 ${btTrackers.lineSequence().count { it.isNotBlank() }} 条 Tracker · DHT ${if (btDhtEnabled) "开" else "关"}",
+                onClick = { showTrackerDialog = true }
+            )
+            InsetRowDivider()
+            SettingsSwitchRow(
+                icon = Icons.Outlined.SignalCellularAlt,
+                title = "移动数据下载前确认",
+                subtitle = "使用蜂窝流量开始下载时弹窗提醒",
+                checked = mobileDataConfirm,
+                onCheckedChange = {
+                    mobileDataConfirm = it
+                    settings.mobileDataConfirm = it
+                }
+            )
+            InsetRowDivider()
+            SettingsSwitchRow(
+                icon = Icons.Outlined.AutoAwesome,
+                title = "剪贴板灵动解析胶囊",
+                subtitle = "检测到网盘/视频/磁力/电驴链接时底部浮现快捷解析胶囊",
+                checked = VisualAccessibilityState.clipboardCapsuleEnabled,
+                onCheckedChange = { VisualAccessibilityState.updateClipboardCapsule(settings, it) }
+            )
+            InsetRowDivider()
+            SettingsSwitchRow(
+                icon = Icons.Outlined.Visibility,
+                title = "降低透明度（无障碍）",
+                subtitle = "关闭 Liquid Glass 浮动层半透明效果，改用高对比不透明基底",
+                checked = VisualAccessibilityState.reduceTransparency,
+                onCheckedChange = { VisualAccessibilityState.updateReduceTransparency(settings, it) }
+            )
+            InsetRowDivider()
+            SettingsSwitchRow(
+                icon = Icons.Outlined.MotionPhotosOff,
+                title = "减少动态效果（无障碍）",
+                subtitle = "简化胶囊与界面过渡动画",
+                checked = VisualAccessibilityState.reduceMotion,
+                onCheckedChange = { VisualAccessibilityState.updateReduceMotion(settings, it) }
             )
             InsetRowDivider()
             SettingsNavRow(
@@ -464,6 +550,194 @@ internal fun SyncedFeaturesSettings(onEngineClick: () -> Unit) {
             },
             dismissButton = {
                 TextButton(onClick = { showProxyDialog = false }) { Text("取消") }
+            }
+        )
+    }
+    if (showDohDialog) {
+        var selectedMode by remember { mutableStateOf(dohMode) }
+        var customInput by remember { mutableStateOf(dohCustomUrl) }
+        val modes = listOf(
+            DohDns.MODE_OFF to "系统默认 DNS（关闭 DoH）",
+            DohDns.MODE_ALIDNS to "阿里 DoH（dns.alidns.com）",
+            DohDns.MODE_DNSPOD to "腾讯 DNSPod DoH（doh.pub）",
+            DohDns.MODE_CLOUDFLARE to "Cloudflare DoH（cloudflare-dns.com）",
+            DohDns.MODE_CUSTOM to "自定义 DoH 端点"
+        )
+        AlertDialog(
+            onDismissRequest = { showDohDialog = false },
+            title = { Text("内置 DoH（加密 DNS）") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    modes.forEach { (code, label) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { selectedMode = code }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected = selectedMode == code, onClick = { selectedMode = code })
+                            Spacer(Modifier.width(8.dp))
+                            Text(label, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                    if (selectedMode == DohDns.MODE_CUSTOM) {
+                        OutlinedTextField(
+                            value = customInput,
+                            onValueChange = { customInput = it },
+                            label = { Text("自定义 HTTPS 端点") },
+                            placeholder = { Text("https://dns.example.com/resolve") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    dohMode = selectedMode
+                    dohCustomUrl = customInput.trim()
+                    settings.dohMode = selectedMode
+                    settings.dohCustomUrl = dohCustomUrl
+                    HttpClients.setDoh(selectedMode, dohCustomUrl)
+                    SnackbarController.show("已切换 DNS：${DohDns.modeLabel(selectedMode)}")
+                    showDohDialog = false
+                }) { Text("保存") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDohDialog = false }) { Text("取消") }
+            }
+        )
+    }
+
+    if (showParserDialog) {
+        var endpointInput by remember { mutableStateOf(customParserEndpoint) }
+        var rulesInput by remember { mutableStateOf(customParserRules) }
+        AlertDialog(
+            onDismissRequest = { showParserDialog = false },
+            title = { Text("扩展解析器与自定义规则") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "配置 NFD 兼容解析服务地址后，可直接解析小飞机盘、城通、文叔叔、永硕E盘、天翼、飞书、WPS 与 Cloudreve 分享链接。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = endpointInput,
+                        onValueChange = { endpointInput = it },
+                        label = { Text("NFD 兼容解析服务地址") },
+                        placeholder = { Text("例如 https://your-nfd.example.com") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = rulesInput,
+                        onValueChange = { rulesInput = it },
+                        label = { Text("自定义解析规则（JSON 数组，可选）") },
+                        placeholder = { Text("[{"name":"站点","urlPattern":"...","apiTemplate":"..."}]") },
+                        minLines = 3,
+                        maxLines = 6,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    customParserEndpoint = endpointInput.trim()
+                    customParserRules = rulesInput.trim()
+                    settings.customParserEndpoint = customParserEndpoint
+                    settings.customParserRulesJson = customParserRules
+                    SnackbarController.show("扩展解析器配置已保存")
+                    showParserDialog = false
+                }) { Text("保存") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showParserDialog = false }) { Text("取消") }
+            }
+        )
+    }
+
+    if (showPanSearchDialog) {
+        var searchInput by remember { mutableStateOf(panSearchEndpoint) }
+        AlertDialog(
+            onDismissRequest = { showPanSearchDialog = false },
+            title = { Text("聚合网盘搜索接口（PanSou）") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "配置后可在「解析」页右上角直接搜索网盘资源并一键带提取码解析。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = searchInput,
+                        onValueChange = { searchInput = it },
+                        label = { Text("PanSou API 地址") },
+                        placeholder = { Text("https://your-pansou.example.com") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    panSearchEndpoint = searchInput.trim()
+                    settings.panSearchEndpoint = panSearchEndpoint
+                    SnackbarController.show("搜索接口已保存")
+                    showPanSearchDialog = false
+                }) { Text("保存") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPanSearchDialog = false }) { Text("取消") }
+            }
+        )
+    }
+
+    if (showTrackerDialog) {
+        var trackerInput by remember { mutableStateOf(btTrackers) }
+        var dhtInput by remember { mutableStateOf(btDhtEnabled) }
+        AlertDialog(
+            onDismissRequest = { showTrackerDialog = false },
+            title = { Text("BT Tracker 与 P2P 设置") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("启用 DHT 网络", style = MaterialTheme.typography.bodyMedium)
+                        Switch(checked = dhtInput, onCheckedChange = { dhtInput = it })
+                    }
+                    OutlinedTextField(
+                        value = trackerInput,
+                        onValueChange = { trackerInput = it },
+                        label = { Text("附加 Tracker 列表（每行一条）") },
+                        minLines = 4,
+                        maxLines = 8,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    btTrackers = trackerInput.trim()
+                    btDhtEnabled = dhtInput
+                    settings.btTrackers = btTrackers
+                    settings.btDhtEnabled = btDhtEnabled
+                    SnackbarController.show("BT Tracker 配置已保存")
+                    showTrackerDialog = false
+                }) { Text("保存") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTrackerDialog = false }) { Text("取消") }
             }
         )
     }

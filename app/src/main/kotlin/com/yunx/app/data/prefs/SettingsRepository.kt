@@ -517,6 +517,63 @@ class SettingsRepository(context: Context) {
         prefs.edit().putBoolean("multi_source_download", false).apply()
     }
 
+
+    /** 移动数据下载前弹窗确认（默认开启，防止误消耗蜂窝流量） */
+    var mobileDataConfirm: Boolean
+        get() = prefs.getBoolean("mobile_data_confirm", true)
+        set(value) { prefs.edit().putBoolean("mobile_data_confirm", value).apply() }
+
+    /** 内置 DoH 模式：off / alidns / dnspod / cloudflare / custom */
+    var dohMode: String
+        get() = prefs.getString("doh_mode", com.yunx.app.data.network.DohDns.MODE_OFF)
+            ?: com.yunx.app.data.network.DohDns.MODE_OFF
+        set(value) { prefs.edit().putString("doh_mode", value).apply() }
+
+    /** 自定义 DoH 端点 URL */
+    var dohCustomUrl: String
+        get() = prefs.getString("doh_custom_url", "").orEmpty()
+        set(value) { prefs.edit().putString("doh_custom_url", value.trim()).apply() }
+
+    /** 自定义 BT Tracker 列表（每行一条） */
+    var btTrackers: String
+        get() = prefs.getString("bt_trackers", DEFAULT_BT_TRACKERS).orEmpty()
+        set(value) { prefs.edit().putString("bt_trackers", value.trim()).apply() }
+
+    /** BT DHT 开关 */
+    var btDhtEnabled: Boolean
+        get() = prefs.getBoolean("bt_dht_enabled", true)
+        set(value) { prefs.edit().putBoolean("bt_dht_enabled", value).apply() }
+
+    /** 扩展网盘 NFD 兼容解析服务地址 */
+    var customParserEndpoint: String
+        get() = prefs.getString("custom_parser_endpoint", "").orEmpty()
+        set(value) { prefs.edit().putString("custom_parser_endpoint", value.trim()).apply() }
+
+    /** 用户自定义解析规则 JSON */
+    var customParserRulesJson: String
+        get() = prefs.getString("custom_parser_rules_json", "").orEmpty()
+        set(value) { prefs.edit().putString("custom_parser_rules_json", value.trim()).apply() }
+
+    /** 聚合网盘搜索 API 地址（兼容 PanSou） */
+    var panSearchEndpoint: String
+        get() = prefs.getString("pan_search_endpoint", "").orEmpty()
+        set(value) { prefs.edit().putString("pan_search_endpoint", value.trim()).apply() }
+
+    /** 无障碍：降低透明度（开启后 Liquid Glass 浮动层自动切换为纯色高对比基底） */
+    var reduceTransparency: Boolean
+        get() = prefs.getBoolean("a11y_reduce_transparency", false)
+        set(value) { prefs.edit().putBoolean("a11y_reduce_transparency", value).apply() }
+
+    /** 无障碍：减少动态效果（开启后关闭弹性缩放与胶囊过渡动画） */
+    var reduceMotion: Boolean
+        get() = prefs.getBoolean("a11y_reduce_motion", false)
+        set(value) { prefs.edit().putBoolean("a11y_reduce_motion", value).apply() }
+
+    /** 剪贴板灵动解析胶囊开关 */
+    var clipboardCapsuleEnabled: Boolean
+        get() = prefs.getBoolean("clipboard_capsule_enabled", true)
+        set(value) { prefs.edit().putBoolean("clipboard_capsule_enabled", value).apply() }
+
     companion object {
         /**
          * 下载线程数默认值（用户没手调、也还没学到实测值时用）。
@@ -562,5 +619,13 @@ class SettingsRepository(context: Context) {
 
         /** WebDAV 密码的凭证用途（与其他凭证区分 AAD / 日志标注） */
         private const val PURPOSE_WEBDAV = "webdav_password"
+
+        val DEFAULT_BT_TRACKERS = listOf(
+            "udp://tracker.opentrackr.org:1337/announce",
+            "udp://open.stealth.si:80/announce",
+            "udp://tracker.torrent.eu.org:451/announce",
+            "udp://exodus.desync.com:6969/announce",
+            "https://tracker.tamersunion.org:443/announce"
+        ).joinToString("\n")
     }
 }

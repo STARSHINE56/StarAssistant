@@ -647,7 +647,7 @@ class LanzouApi(
             val (finalUrl, size) = probeAndVerify(jump, origin)
             DownloadLink(
                 fid = file.fid,
-                filename = file.fname.ifBlank { ajaxJson.optString("inf") },
+                filename = resolveDownloadFilename(file.fname, ajaxJson.optString("inf")),
                 downloadUrl = finalUrl,
                 size = size
             )
@@ -1041,13 +1041,29 @@ class LanzouApi(
         )
     }
 
-    private fun extractTitle(html: String): String {
+    internal fun isGenericLanzouName(name: String): Boolean {
+        val normalized = name.trim().trimEnd('-', '_', '|', '·', ' ').trim()
+        return normalized in setOf("文件", "分享文件", "文件分享", "蓝奏云", "蓝奏分享", "file", "File")
+    }
+
+    internal fun resolveDownloadFilename(fname: String, inf: String): String = when {
+        fname.isNotBlank() && !isGenericLanzouName(fname) -> fname
+        inf.isNotBlank() && !isGenericLanzouName(inf) -> inf
+        else -> fname.ifBlank { inf }
+    }
+
+    internal fun extractTitle(html: String): String {
         Regex("""<title>([^<]*)</title>""").find(html)?.groupValues?.get(1)?.let { t ->
             val clean = t.replace(" - 蓝奏云", "").replace("蓝奏云", "").trim()
-            if (clean.isNotBlank() && !clean.contains("密码")) return clean
+            if (clean.isNotBlank() && !clean.contains("密码") && !isGenericLanzouName(clean)) return clean
         }
-        Regex("""class=["']n["']>([^<]+)<""").find(html)?.groupValues?.get(1)?.let { return it.trim() }
-        Regex("""var\s+filename\s*=\s*['"]([^'"]+)['"]""").find(html)?.groupValues?.get(1)?.let { return it }
+        Regex("""class=["']n["']>([^<]+)<""").find(html)?.groupValues?.get(1)?.let { n ->
+            val clean = n.trim()
+            if (clean.isNotBlank() && !isGenericLanzouName(clean)) return clean
+        }
+        jsVar(html, "filename")?.let { name ->
+            if (!isGenericLanzouName(name)) return name
+        }
         return ""
     }
 

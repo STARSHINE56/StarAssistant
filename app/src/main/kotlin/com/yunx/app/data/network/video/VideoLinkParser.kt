@@ -170,6 +170,16 @@ object VideoLinkParser {
         Rule(
             VideoPlatform.WECHAT_MP, "direct",
             Regex("""mmbiz\.qpic\.cn/[^\s"'<>]+""", RegexOption.IGNORE_CASE)
+        ),
+        // ---------- X (Twitter) ----------
+        Rule(
+            VideoPlatform.X, "status",
+            Regex("""(?:twitter\.com|x\.com|fxtwitter\.com|vxtwitter\.com)/(?:i/web|[^/?#\s]+)/status/(\d+)""", RegexOption.IGNORE_CASE)
+        ),
+        // ---------- Instagram ----------
+        Rule(
+            VideoPlatform.INSTAGRAM, "post",
+            Regex("""instagram\.com/(?:p|reel|reels|tv)/([A-Za-z0-9_\-]+)""", RegexOption.IGNORE_CASE)
         )
     )
 

@@ -39,7 +39,9 @@ object VideoParsers {
         BilibiliParser,
         XhsParser,
         PixivParser,
-        WechatMpParser
+        WechatMpParser,
+        XTwitterParser,
+        InstagramParser
     )
 
     private val byPlatform: Map<VideoPlatform, VideoParser> = all.associateBy { it.platform }

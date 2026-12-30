@@ -450,7 +450,7 @@ fun DownloadEngineScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                                     "内核：${formatSize(soBytes)}" +
                                         (if (engineVersion.isNotBlank()) "　·　核心版本 $engineVersion" else "")
                                 } else {
-                                    "内核：未导入（需要 libgopeed-<abi>.aar）"
+                                    "内核：未导入（需要 ${GopeedEngine.kernelAssetName()}）"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
