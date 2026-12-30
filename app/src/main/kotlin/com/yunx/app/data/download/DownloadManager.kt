@@ -270,6 +270,8 @@ class DownloadManager(
     private val threadLearner: (platform: String, threads: Int, peakBytesPerSec: Long) -> Unit =
         { _, _, _ -> }
 ) {
+    internal val appContext: Context get() = context.applicationContext
+
     /**
      * ★ 必须与其他调用方共用同一个 cipher 实例（见 [PlaintextCredentialCipher.shared]）：
      *   保证「读到旧密文 → 一次性迁移成明文」的判断口径一致。
@@ -725,6 +727,9 @@ class DownloadManager(
          * 注意：必须是最后一个参数（调用点有大量尾随 lambda 用法，放它之后会编译失败）。 */
         onComplete: suspend () -> Unit = {}
     ): Long {
+        if (SettingsRepository(context).mobileDataConfirm && !MobileDataGuard.confirmIfNeeded(context)) {
+            throw CancellationException("用户取消了移动数据下载")
+        }
         // 磁力链接只能交给 Gopeed 引擎（见 magnetBlockReason）；平台标识同时落库，便于事后区分
         val isMagnet = MagnetLink.isMagnet(url)
         val taskPlatform = if (isMagnet) DownloadPlatform.MAGNET else platform
@@ -1738,6 +1743,9 @@ class DownloadManager(
                     return
                 } catch (e: CancellationException) {
                     throw e
+                } catch (e: HlsDownloadException) {
+                    Log.d(TAG, "runTaskWithRetry: id=$id 不重试（HLS 加密/格式失败）：${e.message}")
+                    throw e
                 } catch (e: Exception) {
                     if (e is SourceChangedException) throw e
                     val expiredStatus = downloader.consumeSourceExpiryFailure(id)
@@ -2434,12 +2442,12 @@ class DownloadManager(
         hlsFile.delete()
         val downloaded = AtomicLong(0)
         val hlsLastAt = AtomicLong(0L)
-        val ok = HlsDownloader.download(task.url, headers, hlsFile) { bytes ->
+        val ok = HlsDownloader.download(task.url, headers, hlsFile, onBytes = { bytes ->
             speedLimiter.awaitAllow(bytes)
             val new = downloaded.addAndGet(bytes)
             persistProgressIfDue(id, new, 0, force = false, lastAt = hlsLastAt)
             notifyProgress(id, task.fileName, new, 0)
-        }
+        })
         if (!isTaskActive()) return
         if (!ok) {
             hlsFile.delete()
@@ -2550,12 +2558,12 @@ class DownloadManager(
                 // HLS（AcFun）：先把分片合成一个临时文件，再从它里面抽音轨
                 val downloaded = AtomicLong(0L)
                 val hlsLastAt = AtomicLong(0L)
-                val hlsOk = HlsDownloader.download(task.url, headers, source) { bytes ->
+                val hlsOk = HlsDownloader.download(task.url, headers, source, onBytes = { bytes ->
                     speedLimiter.awaitAllow(bytes)
                     val new = downloaded.addAndGet(bytes)
                     persistProgressIfDue(id, new, 0, force = false, lastAt = hlsLastAt)
                     notifyProgress(id, task.fileName, new, 0)
-                }
+                })
                 if (!hlsOk) throw IllegalStateException("HLS 转码流下载失败，无法提取音频")
             } else {
                 streamUrlToFile(task.url, headers, source, id, task.fileName, progress, lastAt, totalBytes, streamRecorder)

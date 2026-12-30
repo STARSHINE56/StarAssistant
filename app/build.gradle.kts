@@ -17,12 +17,12 @@ android {
         targetSdk = 34
 
         versionCode = providers.gradleProperty("VERSION_CODE")
-            .orElse("1002016")
+            .orElse("1002017")
             .get()
             .toInt()
 
         versionName = providers.gradleProperty("VERSION_NAME")
-            .orElse("1.2.6")
+            .orElse("1.2.7")
             .get()
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -112,6 +112,7 @@ dependencies {
     implementation(libs.androidx.coil.network.okhttp)
     // mp4 分轨合并（B 站 DASH 音视频合轨）：纯 Java 实现，不需要 ffmpeg
     implementation(libs.mp4parser)
+    implementation("com.google.zxing:core:3.5.3")
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.webkit)   // 登录 WebView 关闭 X-Requested-With（见 DiagnosticWebViewClient.suppressRequestedWithHeader）

@@ -18,6 +18,8 @@
 
 package com.yunx.app.ui.resolve
 
+import com.yunx.app.ui.MobileDataDialogHost
+
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.Bundle

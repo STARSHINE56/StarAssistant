@@ -36,6 +36,10 @@ class XingChenApp : Application() {
         Thread { runCatching { com.yunx.app.data.download.DownloadSaver.purgeOwnPendingFiles(this) } }.start()
         // 迅雷动态设备指纹：首次启动生成并持久化（开源分发后每台设备独立指纹）
         com.yunx.app.data.network.XunleiDeviceFingerprint.init(this)
+        // 恢复用户配置的内置 DoH（加密 DNS）
+        runCatching {
+            com.yunx.app.data.network.HttpClients.setDoh(settings.dohMode, settings.dohCustomUrl)
+        }
         // GitHub 多镜像后台静默预热测速（不阻塞应用启动）
         com.yunx.app.data.update.GitHubMirrorManager.warmUpAsync()
     }

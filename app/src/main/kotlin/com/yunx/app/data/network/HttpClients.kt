@@ -35,6 +35,18 @@ object HttpClients {
     @Volatile
     private var proxyPort: Int = 0
 
+    @Volatile
+    private var dohDns: DohDns? = null
+
+    fun setDoh(mode: String, customUrl: String? = null) {
+        synchronized(lock) {
+            val endpoint = DohDns.resolveEndpoint(mode, customUrl)
+            dohDns = endpoint?.let { DohDns(it) }
+            apiCache = null
+            downloadCache = null
+        }
+    }
+
     /**
      * 配置全局 HTTP 代理。host 为 null 或 port 不在 1-65535 时视为不使用代理（直连）。
      * 调用后清空已构建的客户端缓存，使下次获取时按新代理重建，立即生效。
@@ -95,6 +107,7 @@ object HttpClients {
             .apply {
                 // 配置了有效代理时注入；否则保持默认直连，行为与改动前完全一致
                 currentProxy()?.let { proxy -> proxy(proxy) }
+                dohDns?.let { dns(it) }
             }
             .build()
     }
@@ -134,6 +147,7 @@ object HttpClients {
             .apply {
                 // 配置了有效代理时注入；否则保持默认直连，行为与改动前完全一致
                 currentProxy()?.let { proxy -> proxy(proxy) }
+                dohDns?.let { dns(it) }
             }
             .build()
     }

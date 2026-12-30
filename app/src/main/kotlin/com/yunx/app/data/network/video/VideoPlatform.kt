@@ -118,7 +118,18 @@ enum class VideoPlatform(
      * 纯解析平台，**不需要登录**：公众号正文/图床对匿名开放，视频号签名直链也不需要 Cookie。
      * 视频号分享链接（`weixin.qq.com/sph/...`）归到本平台，但只做「如实报错」，见 `WechatMpParser`。
      */
-    WECHAT_MP("微信公众号");
+    WECHAT_MP("微信公众号"),
+
+    /** X (Twitter) 推文视频与原图解析（免登录） */
+    X("X (Twitter)"),
+
+    /** Instagram 帖子与 Reels 解析（免登录优先，可选粘贴 Cookie） */
+    INSTAGRAM(
+        displayName = "Instagram",
+        cookieDomain = "instagram.com",
+        loginBenefit = "大部分公开帖子免登录即可解析；粘贴浏览器 Cookie 可提高受限内容解析成功率",
+        manualCookieOnly = true
+    );
 
     /** 是否需要登录态：有网页登录页，或没有网页登录页但支持手动填 Cookie */
     val needsLogin: Boolean get() = loginUrl.isNotBlank() || manualCookieOnly

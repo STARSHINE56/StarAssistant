@@ -187,4 +187,44 @@ object MagnetLink {
     private fun decode(value: String): String = runCatching {
         URLDecoder.decode(value.replace("+", "%2B"), "UTF-8")
     }.getOrDefault(value)
+
+    /** 是不是 ed2k 电驴链接（`ed2k://|file|...`） */
+    fun isEd2k(url: String): Boolean {
+        val text = url.trim()
+        return text.length > 7 && text.regionMatches(0, "ed2k://", 0, 7, ignoreCase = true)
+    }
+
+    /** 是否为 P2P 链接（磁力或 ed2k） */
+    fun isP2pLink(url: String): Boolean = isMagnet(url) || isEd2k(url)
+
+    /** 从 ed2k://|file|<name>|<size>|<hash>|/ 提取文件名 */
+    fun ed2kDisplayName(url: String): String {
+        val parts = url.trim().split('|')
+        val raw = if (parts.size >= 4 && parts[1].equals("file", ignoreCase = true)) {
+            decode(parts[2]).replace(BLANK_CHARS, " ").trim()
+        } else ""
+        return raw.ifBlank { "电驴任务" }.take(MAX_NAME_CHARS)
+    }
+
+    /** 从 ed2k 链接提取文件大小（字节），解析失败返回 0 */
+    fun ed2kSize(url: String): Long {
+        val parts = url.trim().split('|')
+        return if (parts.size >= 4 && parts[1].equals("file", ignoreCase = true)) {
+            parts[3].toLongOrNull()?.takeIf { it > 0L } ?: 0L
+        } else 0L
+    }
+
+    /** 为磁力链接附加额外 BT Tracker（去重，避免重复拼接） */
+    fun appendTrackers(url: String, extraTrackers: List<String>): String {
+        if (!isMagnet(url) || extraTrackers.isEmpty()) return url
+        val existing = params(url, "tr").map { it.lowercase() }.toHashSet()
+        val toAdd = extraTrackers
+            .map { it.trim() }
+            .filter { it.startsWith("udp://") || it.startsWith("http://") || it.startsWith("https://") || it.startsWith("wss://") }
+            .filter { existing.add(it.lowercase()) }
+        if (toAdd.isEmpty()) return url
+        val sep = if (url.contains('?')) "&" else "?"
+        return url + sep + toAdd.joinToString("&") { "tr=${encodeComponent(it)}" }
+    }
+
 }
