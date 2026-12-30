@@ -63,7 +63,7 @@ object ClipboardLinkDetector {
         if (text.length < 8 || text.length > 2000) return null
 
         ShareLinkParser.parse(text)?.let { share ->
-            return DetectedClipboardLink(text, share.platform.displayName, share.shareUrl)
+            return DetectedClipboardLink(text, share.platform.displayName, text.lineSequence().first().take(80))
         }
         VideoLinkParser.parse(text)?.let { video ->
             return DetectedClipboardLink(text, video.platform.displayName, video.url)

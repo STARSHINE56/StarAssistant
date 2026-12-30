@@ -18,12 +18,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import android.content.ClipboardManager
-import android.content.Context
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.ui.graphics.Color
-import com.yunx.app.data.db.DownloadTaskEntity
 import com.yunx.app.ui.components.ClipboardLinkDetector
 import com.yunx.app.ui.components.ClipboardSmartCapsule
 import com.yunx.app.ui.components.DetectedClipboardLink
@@ -396,6 +393,26 @@ fun MainScreen(
     // 下载客户端仍由全局 HttpClients 统一管理（大 Dispatcher 保障分片并发，不锁死 CDN host；
     // 并支持隐藏菜单「忽略 SSL 证书」开关，抓包调试时即时生效，无需重启）
     val downloadManager = remember { DownloadManagerHolder.get(context) }
+    var showPanSearch by rememberSaveable { mutableStateOf(false) }
+    var detectedClipLink by remember { mutableStateOf<DetectedClipboardLink?>(null) }
+    var dismissedClipText by remember { mutableStateOf("") }
+    val allDownloadTasks by downloadManager.tasks.collectAsState(initial = emptyList())
+    val allDownloadStats by downloadManager.stats.collectAsState()
+    LaunchedEffect(Unit) {
+        VisualAccessibilityState.reduceTransparency = settings.reduceTransparency
+        VisualAccessibilityState.reduceMotion = settings.reduceMotion
+    }
+    LaunchedEffect(currentTab) {
+        if (settings.clipboardSmartCapsule) {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            val clipText = runCatching { cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString() }.getOrNull()
+            if (!clipText.isNullOrBlank() && clipText != dismissedClipText) {
+                detectedClipLink = ClipboardLinkDetector.detect(clipText, settings.customParserRulesJson)
+            }
+        } else {
+            detectedClipLink = null
+        }
+    }
     // 临时直链刷新：仅对个人网盘 cloud 来源生效；分享链接来源需要额外会话上下文，暂不自动刷新。
     downloadManager.sourceRefresher = refresher@{ task ->
         if (task.sourceType != com.yunx.app.data.download.DownloadSourceType.CLOUD) {

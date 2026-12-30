@@ -43,7 +43,7 @@ class DohDns(
         }
 
         val resolved = runCatching { queryDohJson(cleanHost) }.getOrNull()
-        if (!resolved.isNullOrEmpty()) {
+        if (resolved != null && resolved.first.isNotEmpty()) {
             cache[cleanHost] = CacheEntry(resolved.first, now + resolved.second * 1000L)
             return resolved.first
         }
