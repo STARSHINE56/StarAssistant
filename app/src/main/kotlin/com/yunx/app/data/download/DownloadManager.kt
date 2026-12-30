@@ -245,9 +245,7 @@ class DownloadManager(
     private val dao: DownloadTaskDao,
     private val downloader: ChunkDownloader,
     /** 下载线程数提供者（按平台，可在设置中修改，动态生效），默认 32 */
-    private val threadProvider: (String) -> Int = {
-    internal val appContext: Context get() = context.applicationContext
- 32 },
+    private val threadProvider: (String) -> Int = { 32 },
     /** 自定义下载保存目录提供者（SAF tree Uri，可空）；null 时保存到系统默认 Download */
     private val saveDirProvider: () -> String? = { null },
     /** 最大同时下载任务数提供者（默认 3）：限制后台并发任务，避免占满带宽/耗尽路由器连接 */
@@ -272,6 +270,8 @@ class DownloadManager(
     private val threadLearner: (platform: String, threads: Int, peakBytesPerSec: Long) -> Unit =
         { _, _, _ -> }
 ) {
+    internal val appContext: Context get() = context.applicationContext
+
     /**
      * ★ 必须与其他调用方共用同一个 cipher 实例（见 [PlaintextCredentialCipher.shared]）：
      *   保证「读到旧密文 → 一次性迁移成明文」的判断口径一致。

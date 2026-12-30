@@ -638,7 +638,7 @@ internal fun SyncedFeaturesSettings(onEngineClick: () -> Unit) {
                         value = rulesInput,
                         onValueChange = { rulesInput = it },
                         label = { Text("自定义解析规则（JSON 数组，可选）") },
-                        placeholder = { Text("[{"name":"站点","urlPattern":"...","apiTemplate":"..."}]") },
+                        placeholder = { Text("""[{"name":"站点","urlPattern":"...","apiTemplate":"..."}]""") },
                         minLines = 3,
                         maxLines = 6,
                         modifier = Modifier.fillMaxWidth()
