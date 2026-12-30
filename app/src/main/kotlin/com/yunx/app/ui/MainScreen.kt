@@ -399,11 +399,10 @@ fun MainScreen(
     val allDownloadTasks by downloadManager.tasks.collectAsState(initial = emptyList())
     val allDownloadStats by downloadManager.stats.collectAsState()
     LaunchedEffect(Unit) {
-        VisualAccessibilityState.reduceTransparency = settings.reduceTransparency
-        VisualAccessibilityState.reduceMotion = settings.reduceMotion
+        VisualAccessibilityState.syncFrom(settings)
     }
-    LaunchedEffect(currentTab) {
-        if (settings.clipboardSmartCapsule) {
+    LaunchedEffect(currentTab, VisualAccessibilityState.clipboardCapsuleEnabled) {
+        if (VisualAccessibilityState.clipboardCapsuleEnabled) {
             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             val clipText = runCatching { cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString() }.getOrNull()
             if (!clipText.isNullOrBlank() && clipText != dismissedClipText) {
